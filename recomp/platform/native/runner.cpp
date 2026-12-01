@@ -797,6 +797,24 @@ int main(int argc, char **argv)
     if (record) {
         if (benchmark) { fprintf(stderr, "--record-inputs is for played sessions (a replay has its script)\n"); return 2; }
         crash_log_record(record);
+    } else if (!benchmark && options_ini_get("record", "inputs", "0") == "1") {
+        crash_log_record_session();   /* playtests: settings.ini [record] inputs = 1 */
+    }
+    /* A recorded session's sync rows beside its inputs (<name>.sync.csv; settings.ini [record] sync = 0
+       turns them off): tools/replay_check.py replays the inputs and names the first sync point where
+       the replay is not the game that was played (the user's crash report, 2026-11-30, replayed a
+       game over in stage 1 where the session had reached Two-Face) */
+    if (!benchmark && *crash_log_record_path() && !getenv("DKIT_SYNC_CSV") &&
+        options_ini_get("record", "sync", "1") == "1") {
+        std::string sp = crash_log_record_path();
+        size_t dot = sp.find_last_of('.'), cut = sp.find_last_of("/\\");
+        if (dot != std::string::npos && (cut == std::string::npos || dot > cut)) sp.resize(dot);
+        sp += ".sync.csv";
+#ifdef _WIN32
+        _putenv_s("DKIT_SYNC_CSV", sp.c_str());
+#else
+        setenv("DKIT_SYNC_CSV", sp.c_str(), 1);
+#endif
     }
 
     std::string exe_dir = argv[0];

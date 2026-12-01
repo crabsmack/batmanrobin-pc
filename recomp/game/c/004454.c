@@ -282,7 +282,9 @@ static uint32_t draw_piece(uint32_t *d0, uint32_t *d1, uint32_t *d2, uint32_t *d
     *a1 += 2;
     uint16_t w = (uint16_t)*d0;
     dk::Flags spr_ccr{};   /* its &ccr (Spr_* hand their condition codes back) */
+    HF_PIECE(slot.v);   /* high_fps: each piece its own (its frame slot), whatever its place in the depth order */
     Spr_AddSorted(&w, d1, d2, x, y, attr, depth, *a0, *a1, ADDR68(*script), &spr_ccr);
+    HF_PIECE(0);
     set_low_word(d0, w);
     return op_next(script);
 }

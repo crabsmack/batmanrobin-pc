@@ -43,6 +43,7 @@ void hf_spr_walk_end(int count);          /* the walk's end: the sprite count it
 void hf_spr_owner(uint32_t object);       /* 0: no object's code runs */
 void hf_spr_add(uint16_t entry);
 uint32_t hf_spr_current_owner(void);      /* spr_host.cpp: a refused node's owner (unlimited_sprites) */
+void hf_spr_piece(uint32_t slot);         /* the next adds are this piece's (its frame slot), 0 = the object's again */
 
 /* unlimited_sprites: Spr_BuildSAT's native second walk (the uncapped order, the host table past
    the SAT) names its pieces again: each node (a listed entry's address as hf_spr_node has it, or 0

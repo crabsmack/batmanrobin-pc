@@ -1,0 +1,8 @@
+# Stage2_ArenaForceTilt: no corpus run calls it (ruling 5, 2; made an entry 2026-11-30 after the
+# user's playtest stopped on it). Its caller is the boss's phase-2 coroutine (op $2CB2 at $025D40),
+# every $690 frames once players' tilts are off, which no run reaches. The case runs at
+# Stage2_ArenaRequestTilt's first call ($0241D0): the same arena, its tilt countdown and debris timer
+# live, the state the forced tilt would find.
+at $0241D0
+
+case as_called

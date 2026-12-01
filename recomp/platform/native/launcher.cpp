@@ -75,12 +75,14 @@ const std::vector<Shown> &shown_table()
     static const std::vector<Shown> t = {
         {"widescreen", "Picture", "Aspect ratio",
          "A 16:9 view in the stages. 16:9: the game plays exactly as in 4:3, you see more of each side. 16:9 wide "
-         "gameplay: enemies and objects also wake across the wide view (this changes the game). F10 steps through the "
-         "three while playing.",
+         "gameplay: enemies and objects also wake across the wide view (this changes the game). Auto, the default: "
+         "16:9 on a display wider than 3:2 (16:10, 16:9, ultrawide), else 4:3. F10 steps through the three while "
+         "playing.",
          {{"0", "4:3 (original)"}, {"16:9", "16:9"}, {"16:9-gameplay", "16:9, wide gameplay"}}, false},
         {"high_fps", "Picture", "Frame rate",
-         "Frames in between the game's own 60 for a 120/144/165/240 Hz display: smoother motion, the same game. F9 "
-         "turns it off and on while playing.",
+         "Frames in between the game's own 60 for a 120/144/165/240 Hz display: smoother motion, the same game. "
+         "Auto, the default: the display's own rate when it is over 60 Hz, else 60. F9 turns it off and on while "
+         "playing.",
          {{"0", "60 (original)"}}, false},
         {"unlimited_sprites", "Picture", "No sprite limits",
          "Every sprite drawn on every line: no flicker or pieces vanishing when many things are on screen (the "
@@ -113,6 +115,11 @@ const std::vector<Shown> &shown_table()
         {"weapon_level", "Gameplay", "Starting weapon level",
          "The weapon level every player starts with (the cartridge starts at the lowest).",
          {{"0", "As the cartridge"}}, false},
+        {"lives", "Gameplay", "Lives",
+         "The lives every player starts with, as the counter beside the health shows them (the cartridge starts at "
+         "2). Infinite: a lost life still refills the health and halves the weapon level, but the counter never goes "
+         "down. Any number from 1 to 99 can go in settings.ini or on the command line (lives=N).",
+         {{"0", "2 (original)"}, {"inf", "Infinite"}}, false},
     };
     return t;
 }
@@ -145,6 +152,10 @@ std::string stage_label(const std::string &v)
 std::string value_label(int i, const std::string &v)
 {
     const char *key = options_name(i);
+    if (v == "auto" && !strcmp(key, "widescreen"))   /* R36: what auto picked on this display */
+        return options_auto_wide() ? "Auto (16:9 here)" : "Auto (4:3 here)";
+    if (v == "auto" && !strcmp(key, "high_fps"))
+        return options_auto_hz() ? "Auto (" + std::to_string(options_auto_hz()) + " Hz here)" : "Auto (60 here)";
     if (const Shown *s = shown(key))
         for (const ValLabel &l : s->vals)
             if (v == l.v) return l.label;
@@ -369,7 +380,7 @@ void play_page(State &S)
     ImGui::SameLine();
     if (ImGui::Button("Reset to the defaults"))
         for (int i = 0; i < options_count(); i++) options_set(i, options_values(i)[0]);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The game as the cartridge plays it, with the music on chips of its own and the picture filling the window (Even pixels).");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The game as the cartridge plays it, with the music on chips of its own, the picture filling the window (Even pixels), and the aspect ratio and frame rate following your display (Auto).");
     ImGui::SameLine();
     if (ImGui::Button("Everything as the cartridge"))
         for (int i = 0; i < options_count(); i++) options_set(i, options_cartridge(i));
@@ -886,6 +897,15 @@ bool launcher_run(const std::string &rom, std::string *rom_out)
     if (script.empty() && SDL_GetDisplayUsableBounds(0, &usable) == 0 && usable.w > 0 && usable.h > 0) {
         if (w > usable.w - (int)px(20)) w = usable.w - (int)px(20);
         if (h > usable.h - (int)px(50)) h = usable.h - (int)px(50);
+    }
+    /* what high_fps / widescreen auto mean here, for their labels (R36; the game's window looks again):
+       under a test script only BR_DISPLAY_TEST, so its shots are the same on every machine */
+    {
+        SDL_DisplayMode dm = {};
+        if (!script.empty() || SDL_GetDesktopDisplayMode(0, &dm) != 0) dm = SDL_DisplayMode{};
+        if (const char *t = getenv("BR_DISPLAY_TEST"))
+            if (sscanf(t, "%d,%d,%d", &dm.w, &dm.h, &dm.refresh_rate) != 3) dm = SDL_DisplayMode{};
+        options_detect_display(dm.w, dm.h, dm.refresh_rate, true);
     }
     Uint32 wf = SDL_WINDOW_RESIZABLE | (script.empty() ? 0 : SDL_WINDOW_HIDDEN);
     SDL_Window *win = SDL_CreateWindow("The Adventures of Batman and Robin", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, wf);

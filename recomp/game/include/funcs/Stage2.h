@@ -27,3 +27,4 @@ void Stage2_SpawnLeapingThug(uint16_t *d1, uint16_t d4, uint16_t d5, uint32_t *d
 void Stage2_RunFlightAirship(uint32_t *d1, uint32_t *d3, uint32_t *d4, uint32_t *d5, uint32_t *d6, uint32_t *a1, uint32_t *a2, uint32_t *a3, uint32_t *a4, uint32_t *a5, uint32_t *a6);	/* $03326A regs(&d1,&d3,&d4,&d5,&d6,&a1,&a2,&a3,&a4,&a5,&a6) clobbers(d0,d2,d7,a0) */
 void Stage2_RunFlightBoss(uint32_t *d1, uint32_t *d3, uint32_t *d4, uint32_t *d5, uint32_t *d6, uint32_t *a1, uint32_t *a2, uint32_t *a3, uint32_t *a4, uint32_t *a5, uint32_t *a6);	/* $033270 regs(&d1,&d3,&d4,&d5,&d6,&a1,&a2,&a3,&a4,&a5,&a6) clobbers(d0,d2,d7,a0) */
 void Stage2_SpawnLiftLamp(uint16_t *d1, uint16_t d4, uint16_t d5, uint32_t *a0, uint32_t *a2, uint32_t *a4, uint32_t *a5, uint32_t *a6);	/* $033BAC regs(&d1,d4,d5,&a0,&a2,&a4,&a5,&a6) ccout(Z) clobbers(d0,d7,a3) */
+void Stage2_ArenaForceTilt(dk::Flags *ccr);	/* $0241DE regs(&ccr) ccout(NZVC) */

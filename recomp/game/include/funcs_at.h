@@ -1550,6 +1550,7 @@ static constexpr uint32_t at_Stage2_LiftStart = 0x0240F6u;
 static constexpr uint32_t at_Stage2_LiftUpdate = 0x02410Au;
 static constexpr uint32_t at_Stage2_LiftArriveTop = 0x02417Eu;
 static constexpr uint32_t at_Stage2_ArenaRequestTilt = 0x0241D0u;
+static constexpr uint32_t at_Stage2_ArenaForceTilt = 0x0241DEu;
 static constexpr uint32_t at_Stage2_LiftInstallVInt = 0x0241EAu;
 static constexpr uint32_t at_Stage2_UpdateScroll = 0x0241FCu;
 static constexpr uint32_t at_Stage2_LiftVIntScroll = 0x0244A8u;

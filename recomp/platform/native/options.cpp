@@ -1,6 +1,8 @@
 /* options.cpp - the native runner's phase-6 options (docs/phases/P6-enhance.md R1, E2): each
  * enhancement is a runtime option of the one release runner, at its cartridge setting by default,
- * except music_voices (R13: on by default; sound only).
+ * except music_voices (R13: on by default; sound only), scaling (R35) and widescreen and high_fps,
+ * `auto` (R36, as X-Men 2): they follow the display the window opens on and change only the picture
+ * (no window, so every headless run and check: off, the cartridge's).
  *
  *   --options --json     print every option (default, values, cartridge setting, the effective
  *                        value) and exit 0; no ROM needed
@@ -38,6 +40,7 @@
 NativeOptions g_opt = {
     /* widescreen */ 0, /* widescreen_gameplay */ 0, /* high_fps */ 0, /* unlimited_sprites */ 0,
     /* music_voices */ 1, /* fm_ladder */ 1, /* fm_filter */ 0, /* weapon_level */ 0, /* start_section */ 0,
+    /* lives */ 0,
 };
 
 struct OptDef {
@@ -49,11 +52,18 @@ struct OptDef {
 };
 
 static OptDef s_defs[] = {
-    { "widescreen", { "0", "16:9", "16:9-gameplay", nullptr }, "0",
+    /* R36 (the user, 2026-11-30: "take a look at x-men: we should use similar auto settings or default
+       settings"): auto, X-Men 2's default since 2026-10-30, read when the window opens
+       (options_detect_display); no window or no answer: off. auto never picks 16:9-gameplay, which
+       changes the game. */
+    { "widescreen", { "auto", "0", "16:9", "16:9-gameplay", nullptr }, "0",
       "the 16:9 view (R4, R5, R23): 16:9 = the game plays exactly as in 4:3; 16:9-gameplay = objects "
-      "activate across the wide view and the players' area widens (R4's second mode, R20); 0 = 4:3", "0" },
-    { "high_fps", { "0", "120", "144", "165", "240", nullptr }, "0",
-      "the display rate in Hz with frames interpolated toward each logic frame (R3), 0 = off; any 61-1000", "0" },
+      "activate across the wide view and the players' area widens (R4's second mode, R20); 0 = 4:3; "
+      "auto = 16:9 on a display wider than 3:2 (16:10, 16:9, ultrawide), else 4:3 (R36)", "auto" },
+    { "high_fps", { "auto", "0", "120", "144", "165", "240", nullptr }, "0",
+      "the display rate in Hz with frames interpolated toward each logic frame (R3), 0 = off; any 61-1000; "
+      "auto = the display's own rate when it is over 60 Hz (and the next display's when the window moves), "
+      "else off (R36)", "auto" },
     { "unlimited_sprites", { "0", "1", nullptr }, "0",
       "no per-line sprite limits and no 80-entry cap on the game's sprite list (R10)", "0" },
     { "music_voices", { "1", "0", nullptr }, "0",
@@ -74,6 +84,11 @@ static OptDef s_defs[] = {
       "usual, and carries on from there in the game's own order; a number = that stage's opening (the "
       "Batmobile and its title card), N-name = a section of stage N; 0 = stage 1's opening, the cartridge's",
       "0" },
+    /* R36 (the user, 2026-11-30: "we should also have a lives option including infinite"; X-Men 2's
+       lives=N|inf): the lives counter every player starts with, as the HUD shows it */
+    { "lives", { "0", "inf", "1", "3", "5", "9", nullptr }, "0",
+      "the lives every player starts with, as the HUD counts them, 1-99 (changes the game, R36); inf = never "
+      "spent (the HUD shows 9); 0 = the cartridge's 2", "0" },
     /* R32 (the user, 2026-11-25: xmen2's three ways and its default; the kit's porting.md "Scaling modes"):
        presentation only, the window's alone (no trace, digest or present log sees it). R35 (the user,
        2026-11-26): on by default, like music_voices; the cartridge setting is integer, every game pixel
@@ -133,6 +148,7 @@ static bool valid(const OptDef &d, const std::string &v)
     long n = strtol(v.c_str(), &e, 10);
     if (v.empty() || *e) return false;
     if (!strcmp(d.name, "high_fps")) return n >= 61 && n <= 1000;
+    if (!strcmp(d.name, "lives")) return n >= 1 && n <= 99;
     return false;
 }
 
@@ -188,12 +204,16 @@ static void read_ini(void)
     fclose(f);
 }
 
+static int s_auto_hz, s_auto_wide;   /* what auto means on this display (0 until a window has looked) */
+
 static void apply(void)
 {
-    const std::string &ws = find("widescreen")->value;
-    g_opt.widescreen = ws != "0";
+    const std::string &ws = find("widescreen")->value, &hf = find("high_fps")->value;
+    g_opt.widescreen = ws == "auto" ? s_auto_wide : ws != "0";
     g_opt.widescreen_gameplay = ws == "16:9-gameplay";
-    g_opt.high_fps = atoi(find("high_fps")->value.c_str());
+    g_opt.high_fps = hf == "auto" ? s_auto_hz : atoi(hf.c_str());
+    const std::string &l = find("lives")->value;
+    g_opt.lives = l == "inf" ? -1 : atoi(l.c_str());
     g_opt.unlimited_sprites = find("unlimited_sprites")->value == "1";
     g_opt.music_voices = find("music_voices")->value == "1";
     g_opt.fm_ladder = find("fm_ladder")->value == "1";
@@ -208,6 +228,7 @@ static void apply(void)
 /* the game's native branches read them (recomp/game/include/dk_opts.h, Main_Start) */
 extern "C" int opt_weapon_level(void) { return g_opt.weapon_level; }
 extern "C" int opt_start_section(void) { return g_opt.start_section; }
+extern "C" int opt_lives(void) { return g_opt.lives; }
 
 static std::string json_str(const std::string &s)
 {
@@ -220,13 +241,48 @@ static std::string json_str(const std::string &s)
     return o + "\"";
 }
 
+/* an option's value with auto resolved: what this run plays with */
+static std::string effective(const OptDef &d)
+{
+    if (d.value != "auto") return d.value;
+    if (!strcmp(d.name, "high_fps")) return std::to_string(g_opt.high_fps);
+    if (!strcmp(d.name, "widescreen")) return g_opt.widescreen ? "16:9" : "0";
+    return d.value;
+}
+
+/* {"opt": "v", ...}: the effective values (the trace's "options", the crash report's), auto resolved */
 std::string options_effective_json(void)
 {
     std::string o = "{";
     for (int i = 0; i < NDEFS; i++)
-        o += (i ? ", " : "") + json_str(s_defs[i].name) + ": " + json_str(s_defs[i].value);
+        o += (i ? ", " : "") + json_str(s_defs[i].name) + ": " + json_str(effective(s_defs[i]));
     return o + "}";
 }
+
+/* The display the window opens on (host_sdl.cpp; the launcher too, to say what auto means): high_fps
+   auto = its rate when over 61 Hz (one under a common rate, as 143 for 143.98, rounds up), else off;
+   widescreen auto = 16:9 when it is wider than 3:2, else 4:3. Anything unknown: the original picture.
+   A value auto resolves to differently from before goes in the session's inputs (crash_log_option), so
+   a crash report's replay has the picture the player saw. */
+void options_detect_display(int w, int h, int hz, bool aspect)
+{
+    static const int common[] = { 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 360, 480 };
+    for (int c : common)
+        if (hz + 1 == c) hz = c;
+    std::string hf0 = effective(*find("high_fps")), ws0 = effective(*find("widescreen"));
+    s_auto_hz = hz > 61 && hz <= 1000 ? hz : 0;
+    if (aspect) s_auto_wide = w > 0 && h > 0 && w * 2 > h * 3;
+    apply();
+    std::string hf1 = effective(*find("high_fps")), ws1 = effective(*find("widescreen"));
+    if (hf1 != hf0) crash_log_option("high_fps", hf1.c_str());
+    if (ws1 != ws0) crash_log_option("widescreen", ws1.c_str());
+    fprintf(stderr, "[native] display %dx%d at %d Hz: high_fps %s, widescreen %s\n", w, h, hz,
+            hf1.c_str(), ws1.c_str());
+}
+
+bool options_high_fps_auto(void) { return find("high_fps")->value == "auto"; }
+int options_auto_hz(void) { return s_auto_hz; }
+int options_auto_wide(void) { return s_auto_wide; }
 
 static void print_json(void)
 {
@@ -250,7 +306,8 @@ static void print_json(void)
    change at its next safe point). Each shows its new setting on the picture (host_osd, as X-Men 2's). */
 void options_toggle_high_fps(void)
 {
-    static int rate = 144;
+    static int rate = 0;
+    if (!rate) rate = s_auto_hz ? s_auto_hz : 144;   /* turned on: the display's rate if known (R36) */
     if (g_opt.high_fps) { rate = g_opt.high_fps; g_opt.high_fps = 0; }
     else g_opt.high_fps = rate;
     find("high_fps")->value = std::to_string(g_opt.high_fps);
@@ -262,6 +319,7 @@ void options_toggle_high_fps(void)
 void options_toggle_widescreen(void)
 {
     std::string &v = find("widescreen")->value;
+    if (v == "auto") v = effective(*find("widescreen"));   /* the next after what auto showed (R36) */
     v = v == "0" ? "16:9" : v == "16:9" ? "16:9-gameplay" : "0";
     apply();
     crash_log_option("widescreen", v.c_str());

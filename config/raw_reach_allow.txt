@@ -18,3 +18,10 @@ $00AEE4 VInt_BusyScrollTbl case $20: the same mode $20, which no store sets
 # whose vector is $0440800C: $40800C, outside the 2 MB ROM (a development unit's address), so the
 # original stops there too; the port's stop names it.
 $0007F6 the ILLEGAL op scripts set as a never-firing vector's handler; the cartridge faults there too
+
+# The walk's misreads of op $6FBC (Op5_SpawnMulti) entry lists, found once calls stopped being
+# skipped for read positions (2026-11-30): each entry is word x, word y, long action<<24 | spawner,
+# reached through a self-relative offset word; the walk lands on the wrong words. The real entries
+# (read by hand): $0176D4's three are spawner $01F480, $016E64's two $01B6FA, both with C.
+$000000 a misread of Op5_SpawnMulti's entries at script $0176D4 (their spawner is $01F480, with C)
+$040004 a misread of Op5_SpawnMulti's entries at script $016E64 (their spawner is $01B6FA, with C)

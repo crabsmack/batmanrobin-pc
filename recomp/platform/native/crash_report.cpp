@@ -260,6 +260,24 @@ void crash_log_record(const char *path)
     s_record = path ? path : "";
 }
 
+void crash_log_record_session(void)
+{
+    time_t now = time(nullptr);
+    struct tm tmv;
+#ifdef _WIN32
+    localtime_s(&tmv, &now);
+#else
+    localtime_r(&now, &tmv);
+#endif
+    char stamp[32];
+    strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tmv);
+    std::string dir = exe_dir() + "recordings";
+    mkdir_one(dir.c_str());
+    crash_log_record((dir + "/" + stamp + ".input").c_str());
+}
+
+const char *crash_log_record_path(void) { return s_record.c_str(); }
+
 void crash_report_write(const char *reason)
 {
     if (s_written) return;
@@ -295,7 +313,7 @@ void crash_report_write(const char *reason)
         fclose(f);
     }
     fprintf(stderr, "[native] stopped: %s; report in %s\n", reason, dir.c_str());
-    fflush(stderr);
+    fflush(nullptr);   /* every stream: a recorded session's sync rows too (<name>.sync.csv) */
     if (s_played && !s_test_frame) {   /* (a test's stop shows no box: nobody is there to close it) */
         std::string msg = std::string("The game stopped:\n") + reason + "\n\nA report and the session's inputs "
                           "were saved in\n" + dir;

@@ -80321,6 +80321,31 @@ static void dkslot_033BAC(void)
     dk::flow::g_left = left0;
 }
 
+void Stage2_ArenaForceTilt(dk::Flags * a0)
+{
+    uint32_t saved[15]; dk::bridge::save(saved);
+    dk::bridge::flags_set(a0);
+    dk::flow::call(0x0241DEu);
+    dk::bridge::flags_get(a0);
+    dk::bridge::restore(saved);
+}
+
+void hc_Stage2_ArenaForceTilt(dk::Flags * a0);
+static void dkslot_0241DE(void)
+{
+    dk::FnScope scope(0x0241DEu);
+    int left0 = dk::flow::g_left;
+    dk::flow::g_left = 0;
+    dk::Flags v0; dk::bridge::flags_get(&v0);
+    try {
+        hc_Stage2_ArenaForceTilt(&v0);
+        dk::bridge::flags_set(&v0);
+        if (!dk::flow::g_left) dk::flow::rts();
+    } catch (dk::Unwind &) {
+    }
+    dk::flow::g_left = left0;
+}
+
 void Stage3_SpawnRevealDirector(uint32_t * a0, uint16_t * a1, uint16_t a2, uint16_t a3, uint32_t * a4, uint32_t * a5, uint32_t * a6, uint32_t * a7, uint32_t * a8, uint32_t * a9, uint32_t * a10)
 {
     uint32_t saved[15]; dk::bridge::save(saved);
@@ -97863,6 +97888,7 @@ extern "C" const DkCodeEntry dk_code_table[] = {
     { 0x02410Au, dkslot_02410A },
     { 0x02417Eu, dkslot_02417E },
     { 0x0241D0u, dkslot_0241D0 },
+    { 0x0241DEu, dkslot_0241DE },
     { 0x0241EAu, dkslot_0241EA },
     { 0x0241FCu, dkslot_0241FC },
     { 0x0244A8u, dkslot_0244A8 },
@@ -98629,4 +98655,4 @@ extern "C" const DkCodeEntry dk_code_table[] = {
     { 0x1E7D52u, dkslot_1E7D52 },
     { 0, nullptr }
 };
-extern "C" const int dk_code_count = 2313;
+extern "C" const int dk_code_count = 2314;

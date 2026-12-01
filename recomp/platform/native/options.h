@@ -19,6 +19,8 @@ struct NativeOptions {
     int weapon_level;         /* 0 = the cartridge's start weapon level, 1-6 = start at it (R24) */
     int start_section;        /* start_stage: 0 = the cartridge's (g_SectionId 0 at a new game), else the
                                  section id the order table steps from to reach the chosen start */
+    int lives;                /* 0 = the cartridge's (2 at the start), 1-99 = the lives every player
+                                 starts with, -1 = inf: never spent (R36) */
 };
 
 extern NativeOptions g_opt;
@@ -33,6 +35,13 @@ void options_init(int *argc, char **argv);
 std::string options_effective_json(void);   /* {"name": "value", ...}: the trace's "options" */
 void options_toggle_high_fps(void);         /* played runs: F9 */
 void options_toggle_widescreen(void);       /* played runs: F10 */
+/* high_fps / widescreen `auto` (R36, X-Men 2's rule): the display the window opens on, w x h desktop
+   pixels at hz (0 = unknown); aspect=false looks at the rate only (the window moved to another display).
+   Until a window has looked (every headless run) auto is off. */
+void options_detect_display(int w, int h, int hz, bool aspect);
+bool options_high_fps_auto(void);           /* high_fps is auto: a display change looks again */
+int options_auto_hz(void);                  /* what auto means here: the rate (0 = off) ... */
+int options_auto_wide(void);                /* ... and 1 = 16:9 (the launcher says so) */
 int options_set_now(const char *name, const char *value);   /* an input script's OPTION line */
 /* The window's own options (R32, R34): presentation only, read by host_sdl.cpp and shader.cpp, never
    by the game (no NativeOptions field, no trace sees them) */

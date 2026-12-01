@@ -1441,6 +1441,7 @@ Scr5_023C78:	; a5-VM script: read by the a5 VM's handlers through a5; 91% read i
 	incrom	$023C78,$476
 	include "src/f/0240EE.asm"
 	include "src/f/02417E.asm"
+	include "src/f/0241DE.asm"
 Scr4_024360:	; a4-VM script: read by the a4 VM's handlers through a4; 99% read in the corpus; referenced by 02417E
 	incrom	$024360,$148
 	include "src/f/0244A8.asm"

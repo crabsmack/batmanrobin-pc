@@ -18,7 +18,7 @@ void Player_LoseLife(uint32_t *d0, uint32_t *a1, const Vm2Obj *self, dk::Flags *
 {
     PTR(PlayerRec) rec;
     rec.v = self->player;
-    rec->lives = (uint16_t)(rec->lives - 1);
+    rec->lives = OPT_LOSE_LIFE(rec->lives);   /* - 1; none with the native runner's lives=inf (R36) */
     if ((int16_t)(uint16_t)rec->lives >= 0) {
         rec->health = 0x100;
         rec->weapon_level = (uint16_t)((uint16_t)rec->weapon_level >> 1);

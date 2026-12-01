@@ -1,5 +1,6 @@
 #include "game.h"
 
+
 /* the ball sprite frame for each size / depth step (32 words, ROM data at $01EBCE: indexed by
    twice the quotient, pc-relative, so nothing in the corpus logs it as read) */
 static constexpr uint32_t Tbl_ClawBallFrames = 0x01EBCEu;
@@ -59,7 +60,9 @@ static void claw_draw_balls(bool projected, uint32_t *d0, uint32_t *d1, uint32_t
         *d6 |= claw->priority;
         uint16_t w0 = (uint16_t)*d0;
         dk::Flags spr_ccr{};   /* its &ccr (Spr_* hand their condition codes back) */
+        HF_PIECE(slot.v);   /* high_fps: each ball a piece of its own (its slot): the depth order changes */
         Spr_AddSorted(&w0, d1, d2, (uint16_t)*d4, (uint16_t)*d5, *d6, (uint16_t)*d7, *a0, *a1, a2, &spr_ccr);
+        HF_PIECE(0);
         *d0 = (*d0 & 0xFFFF0000u) | w0;
 
         /* move.w (a7)+,d7 / dbra d7: the count back, the condition codes of the move */

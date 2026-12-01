@@ -694,6 +694,7 @@ extra = [
   0x020DDA,  # Stage1_StartFireFlicker
   0x0240EE,  # Stage2_LiftStop
   0x02417E,  # Stage2_LiftArriveTop
+  0x0241DE,  # Stage2_ArenaForceTilt
   0x0244A8,  # Stage2_LiftVIntScroll
   0x024576,  # Stage2_ArenaVIntUpload
   0x0245E0,  # Stage2_ArenaHIntSplit

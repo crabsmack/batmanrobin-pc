@@ -3911,6 +3911,61 @@ window), so `tools/present_check.py` reads the played window back and checks it.
     GPU driver (WSLg's GL is fine for correctness, no measure of cost), a real slang-shaders preset (the
     check's presets are its own).
 
+## Phase 6: auto defaults and lives (R36, auto-defaults-lives, 2026-11-30)
+
+X-Men 2's port (xmen2-pc b9d1fc6, 5e8cfe1) brought over, at the user's word.
+
+- **`auto`** (options.cpp `options_detect_display`): `widescreen` and `high_fps` default to `auto`.
+  It is resolved twice: when the launcher opens, for its labels ("Auto (16:9 here)"), and in
+  `host_open`, before the game's window is created, so the game itself plays with the second.
+  Rule: rate one under a common one rounds up (143 -> 144), over 61 Hz up to 1000 -> high_fps at
+  that rate, else off; w*2 > h*3 -> widescreen 16:9 (never 16:9-gameplay). `SDL_WINDOWEVENT_DISPLAY_CHANGED`
+  looks at the rate again. With no window (every `--benchmark`, so every trace and check), auto is
+  off and `options_effective_json` reports `0` for both: the effective values replace `auto`
+  everywhere they are written (traces, the played exit line, crash reports, `--record-inputs`).
+  A value that resolves differently from before goes in the session's inputs as an OPTION line
+  (`crash_log_option`), so a replayed report has the picture the player saw.
+- **Testing**: `BR_DISPLAY_TEST=W,H,HZ` stands in for the display (game and launcher); `0,0,0` =
+  nothing known = off. tools/present_check.py and tools/rewindsound.py pin `0,0,0`, so their
+  windowed runs show only what their options say, the same on any display. The launcher under a
+  test script reads only BR_DISPLAY_TEST.
+- **`lives`** (dk_opts.h `OPT_START_LIVES`, `OPT_LOSE_LIFE`): Main_Start's `g_StartLives` (2) is
+  the count `Player_Init` ($101A8) copies to record +6 at a spawn or continue, and the HUD shows
+  +6 (one digit, capped at 9, $11638). `Player_LoseLife` ($1048E) is the game's only decrement.
+  `inf` starts at 9 and skips the decrement; the rest of a lost life (health refilled, weapon level
+  halved, rapid charge cleared) still happens. The life pickup ($135F4, +1) is unchanged. In the
+  emulated modes both macros are the original expressions.
+- **F9/F10 from auto**: F9's first turn-on uses the display's rate (144 if unknown); F10 steps on
+  from what auto showed (16:9 -> 16:9-gameplay, 4:3 -> 16:9).
+- Video capture (`BR_CAPTURE`) reads widescreen before the window opens, so with `auto` it
+  captures 320 wide unless `widescreen=16:9` or `BR_CAPTURE_W` is given.
+
+## The playtest of 2026-11-30 (v1.0 package, 16:9-gameplay, 240 Hz, unlimited sprites)
+
+How sightings were caught: v1.0 kept no inputs outside a crash, so the screen was recorded with
+ffmpeg's desktop duplication (`-f lavfi -i ddagrab=output_idx=0:framerate=240:dup_frames=1`,
+`hwdownload,format=bgra`, scaled to 960x540, x264 ultrafast; ~186-240 fps at 4K; gdigrab managed
+~24 fps at 4K) and paused moments grabbed the same way. Decode with `-vf fps=240` to index frames
+by time (the stream's packets are not evenly spaced). Since then playtests record inputs.
+
+- **Claw fingers clumping at 240 Hz** ($1301): high_fps pairs each sprite with its owner's same-nth
+  node; the claw draws every ball through Spr_AddSorted (depth order), so turning fingers swapped
+  identities. Fix: each ball's owner is its frame slot (01EB86.c, `CLAW_BALL_OWNER`). Any other
+  object that draws several sprites through a depth-sorted add has the same exposure.
+- **The lift's left edge** ($2100, bars): the map is 304 px from x 16 under the game's 16-px cover;
+  the left bar was capped at the margin and the cover moved out, exposing game x 0-15 past the
+  map's end. The bar may now cover the cover (widescreen.cpp `shift_for`). E3's centre check skips
+  those columns, so it never saw this: compare the 4:3 picture with the wide centre by hand
+  (both from one input, BR_CENTRE_SHOT) when a sighting is at the left edge.
+- **The crash at $0241DE**: Two-Face's phase-2 forced tilt (op $2CB2 at $025D40 into
+  Stage2_ArenaRequestTilt's tail). The walk had found the call; raw_reach skipped it because the
+  TAS's reader map had read the position. A read position is not a call that ran: calls are now
+  checked whatever was read. Stage2_ArenaForceTilt got its own file (an interior label reached
+  only by a call no run made gets no contract and no table entry).
+- Open from the same session: the parade float garbled in the wide left margin ($1400, in 16:9
+  and 16:9-gameplay); the lift lamp's wobble (some at 60 Hz, much more at 240 Hz); the Two-Face
+  ship flicker and other effects in that fight (240 fps capture in artifacts/wt/adl/claw/).
+
 ## Open questions
 
 What was tried, so the next session doesn't repeat it.

@@ -29,6 +29,7 @@
  * (the machine's own picture of the same state): the capture's proof. The count goes to stderr at
  * exit.
  */
+#include <algorithm>
 #include <atomic>
 #include <stdint.h>
 #include <stdio.h>
@@ -79,6 +80,7 @@ struct SprTag {               /* one SAT entry the display list's walk wrote */
     uint8_t  valid;
     uint8_t  why;             /* STEP_*: whether the step below holds */
     int16_t  dx, dy;          /* the node's step from R_(k-1) (px a frame) */
+    uint32_t obj;             /* the object whose code drew it (= owner, but for a piece: hf_spr_piece) */
 };
 enum { STEP_NEW = 0, STEP_OK, STEP_SNAP, STEP_UNOWNED };
 
@@ -191,8 +193,8 @@ extern "C" void hf_display_vram(uint16_t addr)
 #define RAM_SPR_OFFY   0x9DDAu   /* g_SprOffsetY */
 
 namespace {
-struct Add { uint16_t entry; uint32_t owner; };
-struct Node { uint32_t owner; uint16_t nth; int16_t ax, ay; int first; };
+struct Add { uint16_t entry; uint32_t owner, obj; };
+struct Node { uint32_t owner; uint16_t nth; int16_t ax, ay; int first; uint32_t obj; };
 }
 static uint32_t s_owner;
 static uint64_t s_dbg[9];   /* unowned nodes, walks, displays, tagged, gameplay displays, tagged, displays with
@@ -208,14 +210,24 @@ static SprHostPiece s_pending_host[HOST_N];
 
 static uint16_t ram16(uint32_t a) { return (uint16_t)(ram8(a) << 8 | ram8(a + 1)); }
 
+/* A piece of its own (hf_spr_piece): an object that draws several pieces in an order that changes
+   (Spr_AddSorted keeps depth order: the crane claw's balls, a script object's draw-list pieces)
+   names each add by its frame slot, a RAM word per piece that stays the piece's every frame, and
+   the piece is its own owner: top byte $7F (an object's address, a 68000 one, has $00 or $FF there)
+   and the slot's address. Matched by owner, a piece is never paired with another piece of the same
+   object whose place in the depth order it took (the user's playtest, 2026-11-30: the claw's fingers
+   folded into a clump between frames). 0 ends it (the caller's next add is the object's again). */
+static uint32_t s_piece;
+extern "C" void hf_spr_piece(uint32_t slot) { s_piece = slot ? 0x7F000000u | (slot & 0x00FFFFFFu) : 0; }
+
 extern "C" void hf_spr_owner(uint32_t object) { s_owner = object; }
-extern "C" uint32_t hf_spr_current_owner(void) { return s_owner; }
+extern "C" uint32_t hf_spr_current_owner(void) { return s_piece ? s_piece : s_owner; }
 
 extern "C" void hf_spr_add(uint16_t entry)
 {
     if (!g_opt.high_fps) return;
     if (s_adds.size() > 4096) s_adds.clear();   /* no walk to close them (a scene without one) */
-    s_adds.push_back({ entry, s_owner });
+    s_adds.push_back({ entry, hf_spr_current_owner(), s_owner });
 }
 
 static uint32_t owner_in(const std::vector<Add> &adds, uint16_t entry)
@@ -225,6 +237,12 @@ static uint32_t owner_in(const std::vector<Add> &adds, uint16_t entry)
     return 0;
 }
 static uint32_t owner_of(uint16_t entry) { return owner_in(s_adds, entry); }
+static uint32_t obj_in(const std::vector<Add> &adds, uint16_t entry)
+{
+    for (size_t i = adds.size(); i-- > 0;)
+        if (adds[i].entry == entry) return adds[i].obj;
+    return 0;
+}
 
 extern "C" void hf_spr_node(uint16_t entry, int16_t x, int16_t y, int first_index)
 {
@@ -235,7 +253,7 @@ extern "C" void hf_spr_node(uint16_t entry, int16_t x, int16_t y, int first_inde
     uint16_t nth = 0;
     for (const Node &n : s_nodes) nth += n.owner == owner ? 1 : 0;
     s_nodes.push_back({ owner, nth, (int16_t)(x + (int16_t)ram16(RAM_SPR_OFFX)), (int16_t)(y + (int16_t)ram16(RAM_SPR_OFFY)),
-                        first_index });
+                        first_index, obj_in(s_adds, entry) });
 }
 
 extern "C" void hf_spr_walk_end(int count)
@@ -247,7 +265,10 @@ extern "C" void hf_spr_walk_end(int count)
     for (size_t i = 0; i < s_nodes.size(); i++) {
         int to = i + 1 < s_nodes.size() ? s_nodes[i + 1].first : s_pending_to;
         for (int j = s_nodes[i].first; j < to && j < SAT_N; j++)
-            if (j >= 0) s_pending[j] = { s_nodes[i].owner, s_nodes[i].nth, s_nodes[i].ax, s_nodes[i].ay, 1 };
+            if (j >= 0) {
+                s_pending[j] = { s_nodes[i].owner, s_nodes[i].nth, s_nodes[i].ax, s_nodes[i].ay, 1 };
+                s_pending[j].obj = s_nodes[i].obj;
+            }
     }
     for (int i = 0; i < SAT_N * 8; i++) s_pending_sat[i] = ram8(RAM_SAT_BUF + (uint32_t)i);
     s_pending_nhost = 0;
@@ -265,12 +286,14 @@ extern "C" void hf_spr_walk2(const HfWalkNode *nodes, unsigned nnodes, const uin
                              unsigned ntable, const SprHostPiece *host, unsigned nhost)
 {
     if (!g_opt.high_fps) return;
-    static std::vector<uint32_t> owner;
+    static std::vector<uint32_t> owner, obj;
     static std::vector<uint16_t> nth;
     owner.resize(nnodes);
+    obj.resize(nnodes);
     nth.resize(nnodes);
     for (unsigned i = 0; i < nnodes; i++) {
         owner[i] = nodes[i].entry ? owner_in(s_adds_walk, nodes[i].entry) : nodes[i].owner;
+        obj[i] = nodes[i].entry ? obj_in(s_adds_walk, nodes[i].entry) : nodes[i].owner;
         uint16_t n = 0;
         for (unsigned j = 0; j < i; j++) n += owner[j] == owner[i] ? 1 : 0;
         nth[i] = n;
@@ -282,6 +305,7 @@ extern "C" void hf_spr_walk2(const HfWalkNode *nodes, unsigned nnodes, const uin
         if ((j < ntable && slot >= SAT_N) || piece_node[j] >= nnodes) continue;
         const HfWalkNode &n = nodes[piece_node[j]];
         s_pending[slot] = { owner[piece_node[j]], nth[piece_node[j]], n.x, n.y, 1 };
+        s_pending[slot].obj = obj[piece_node[j]];
     }
     s_pending_from = (int)first;
     s_pending_to = (int)(first + ntable < SAT_N ? first + ntable : SAT_N);
@@ -318,6 +342,15 @@ static void steps(Cap &c)
                 int d = abs(t.ax - u.ax) + abs(t.ay - u.ay);
                 if (d < best) { best = d; q = &u; }
             }
+            /* a piece (hf_spr_piece) not drawn last frame (its object drew from another slot): the
+               nearest node of its object, as an object's own nodes are matched */
+            if (!q && t.obj && t.obj != t.owner)
+                for (int j = 0; j < ALL_N; j++) {
+                    const SprTag &u = p->tag[j];
+                    if (!u.valid || u.obj != t.obj) continue;
+                    int d = abs(t.ax - u.ax) + abs(t.ay - u.ay);
+                    if (d < best) { best = d; q = &u; }
+                }
         }
         int dx = 0, dy = 0, found = 0;
         if (q) { dx = t.ax - q->ax; dy = t.ay - q->ay; found = 1; }
@@ -416,6 +449,62 @@ static int lerp_wrap(int p, int c, double a, int mod, int *moved)
     if (!back) return c;
     *moved = 1;
     return (((c - back) % mod) + mod) % mod;
+}
+
+/* The host's writes during the display (c.vd) are made for R_k's lines: widescreen's centre
+   reclaim (widescreen.cpp centre_reclaim / restream) gives a streamed margin cell the game's word
+   on the lines whose 4:3 view shows that cell's name table row, and the view's word back after.
+   A picture in between draws plane row r at line r - its V-scroll, which it moved: line L of R_k
+   shows the row line L + back of the picture does (back = R_k's V-scroll - the picture's). So a
+   write into a plane's name table is applied at L + back of that plane on line L (its column 0:
+   every column scene moves its columns alike within a pixel), every other write (the H-scroll
+   table) at its own line, the order of the writes to one plane kept. Without it a row reclaimed
+   for 8 lines is drawn 2 lines early or late with the wrong cells: the Two-Face arena's ship torn
+   into 2 lines of 8 at 240 Hz (playtest 2026-11-30, item 9). */
+struct VdKeyed { int line; uint32_t seq; };
+static int same_geometry(const uint8_t *a, const uint8_t *b);
+static int vs_back(const uint8_t *reg, const uint16_t *cvs, const uint16_t *pvs, int plane, double alpha)
+{
+    int hpx = plane_px(reg[16] >> 4), m = 0;
+    int c = cvs[plane] & 0x3FF;
+    int x = lerp_wrap(pvs[plane] & 0x3FF, c, alpha, hpx, &m);
+    return (((c - x) % hpx) + hpx + hpx / 2) % hpx - hpx / 2;
+}
+
+static int plane_of(const uint8_t *reg, uint32_t addr)
+{
+    int wc = plane_px(reg[16]) / 8, hc = plane_px(reg[16] >> 4) / 8;
+    uint32_t size = (uint32_t)(wc * hc * 2);
+    uint32_t a = (uint32_t)(reg[2] & 0x38) << 10, b = (uint32_t)(reg[4] & 0x07) << 13;
+    if (addr - a < size) return 0;
+    if (addr - b < size) return 1;
+    return -1;
+}
+
+/* order: the indices of c.vd in the order the picture applies them, at lines *at */
+static void vd_rekey(const Cap &c, const Cap *p, double alpha, std::vector<uint32_t> &order, std::vector<int> &at)
+{
+    size_t n = c.vd.size();
+    order.resize(n);
+    at.resize(n);
+    std::vector<VdKeyed> k(n);
+    int last[3] = { 0, 0, 0 };   /* per plane (and the rest): its writes keep their order */
+    for (size_t i = 0; i < n; i++) {
+        int line = c.vd[i].line, back = 0, pi = -1;
+        if (p && line < c.lines && line < p->lines) {
+            const LineRec &cl = c.line[line], &pl = p->line[line];
+            pi = plane_of(cl.reg, c.vd[i].addr);
+            if (pi >= 0 && same_geometry(cl.reg, pl.reg)) back = vs_back(cl.reg, cl.vsram, pl.vsram, pi, alpha);
+        }
+        /* a write before line 0 is for the row in view at the top, which the picture shows from its
+           line 0 too (unless the move crosses a row: up to `back` lines of a row R_k didn't show) */
+        int to = line ? line + back : 0;
+        if (to < last[pi + 1]) to = last[pi + 1];
+        last[pi + 1] = to;
+        k[i] = { to, (uint32_t)i };
+    }
+    std::stable_sort(k.begin(), k.end(), [](const VdKeyed &x, const VdKeyed &y) { return x.line < y.line; });
+    for (size_t i = 0; i < n; i++) { order[i] = k[i].seq; at[i] = k[i].line; }
 }
 
 /* the registers that decide what a line's scroll words mean */
@@ -562,11 +651,15 @@ static int draw(const Cap &c, const Cap *p, double alpha, uint32_t *fb, int stri
     int hs0a = -1, hs0b = -1, vs0[GVDP_VSRAM_ENTRIES], varies = 0;
     int moving = 0;      /* a scroll word differs from R_(k-1)'s on a line of the same geometry (a cut aside) */
     size_t di = 0;       /* c.vd: the host's VRAM writes during the display, applied at their lines */
+    static std::vector<uint32_t> vd_order;
+    static std::vector<int> vd_at;
+    vd_rekey(c, p, alpha, vd_order, vd_at);   /* moved with their name table rows (above) */
     for (int line = 0; line < c.lines; line++) {
         const LineRec &cl = c.line[line];
-        for (; di < c.vd.size() && c.vd[di].line <= line; di++) {
-            v->vram[c.vd[di].addr] = c.vd[di].b;
-            gvdp_sat_byte(v, c.vd[di].addr, c.vd[di].b);
+        for (; di < vd_order.size() && vd_at[di] <= line; di++) {
+            const auto &d = c.vd[vd_order[di]];
+            v->vram[d.addr] = d.b;
+            gvdp_sat_byte(v, d.addr, d.b);
         }
         memcpy(v->vsram, cl.vsram, sizeof v->vsram);
         memcpy(v->reg, cl.reg, sizeof v->reg);

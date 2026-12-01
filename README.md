@@ -91,10 +91,11 @@ replayed (`report.txt` has the command). Please attach that folder to an issue.
 
 ## Options
 
-Every enhancement is off by default, so the port plays as the cartridge does, with two
-exceptions: `music_voices` (`music_voices=0` is the cartridge's sound) and `scaling`, which
-fills the window by default (`scaling=integer` shows whole multiples of the cartridge's pixels).
-Set them on the command line, or in `settings.ini` beside the
+By default the port plays exactly as the cartridge does: every option that changes the game is
+off. What is on by default changes only what you see and hear: `widescreen` and `high_fps` are
+`auto` (they follow your display), `music_voices` gives the music chips of its own, and `scaling`
+fills the window. `widescreen=0,high_fps=0,music_voices=0,scaling=integer` gives the cartridge's
+picture and sound. Set them on the command line, or in `settings.ini` beside the
 executable under `[options]` (the command line wins):
 
 ```
@@ -104,8 +105,8 @@ batmanrobin_native.exe --options --json      # every option, its values and defa
 
 | Option | Values | What it does |
 |---|---|---|
-| `widescreen` | `0`, `16:9`, `16:9-gameplay` | A 16:9 view. `16:9`: the game itself plays exactly as in 4:3; the extra margins are drawn from the level, and enemies appear about 40 px inside them, where the original creates them. `16:9-gameplay`: enemies and objects become active across the whole wide view and the players can walk into the margins; fights play slightly differently from the original. **F10** steps through `0`, `16:9` and `16:9-gameplay` in game. |
-| `high_fps` | `0`, `120`, `144`, `165`, `240`, or any 61-1000 | Frames in between the game's 60 Hz frames, with sprites and scrolling interpolated. Each 1/60 s is split evenly into the rate's share rounded (120 and 144: 2 pictures, 165: 3, 240: 4), so a display at a multiple of 60 shows every picture for the same time; set your display's rate. The automated checks run it at 120 and 144 Hz. **F9** toggles it in game. |
+| `widescreen` | `auto`, `0`, `16:9`, `16:9-gameplay` | The default, `auto`, is `16:9` on a display wider than 3:2 (16:10, 16:9, ultrawide), else `0`; it never picks `16:9-gameplay`. A 16:9 view. `16:9`: the game itself plays exactly as in 4:3; the extra margins are drawn from the level, and enemies appear about 40 px inside them, where the original creates them. `16:9-gameplay`: enemies and objects become active across the whole wide view and the players can walk into the margins; fights play slightly differently from the original. **F10** steps through `0`, `16:9` and `16:9-gameplay` in game. |
+| `high_fps` | `auto`, `0`, `120`, `144`, `165`, `240`, or any 61-1000 | The default, `auto`, is the display's own rate when it is over 60 Hz (and the next display's when the window moves to another), else `0`. Frames in between the game's 60 Hz frames, with sprites and scrolling interpolated. Each 1/60 s is split evenly into the rate's share rounded (120 and 144: 2 pictures, 165: 3, 240: 4), so a display at a multiple of 60 shows every picture for the same time; set your display's rate. The automated checks run it at 120 and 144 Hz. **F9** toggles it in game. |
 | `unlimited_sprites` | `0`, `1` | No sprite flicker: no per-line sprite limit and no 80-sprite cap. |
 | `scaling` | `sharp_bilinear`, `integer`, `nearest` | How the picture is enlarged to the window. `sharp_bilinear` (the default): fills the window with every game pixel the same size, blending one screen pixel where two meet. `integer`: the largest whole multiple that fits, sharp, with a black border. `nearest`: fills the window, sharp, but at most sizes some pixels come out a screen pixel wider or taller than others. At a whole multiple (the 3x window) all three look the same. **F4** switches it in game. |
 | `shader_preset` | a path to a `.slangp` file, or empty (the default: none) | The picture through a RetroArch shader preset, by [librashader](https://github.com/SnowflakePowered/librashader). Off by default, and no presets come with the game: get them from libretro's [slang-shaders](https://github.com/libretro/slang-shaders) and give the `.slangp` file's path (a relative path is from the program's folder; the launcher has a Browse button). The library comes with the game (`librashader.dll` on Windows, the upstream release; `librashader.so` on Linux, built from the same release's source, which needs OpenGL 3.3). Without it, or with a preset that doesn't load, the game says so in its log and shows the plain picture. **F8** turns it off and on in game. |
@@ -113,6 +114,7 @@ batmanrobin_native.exe --options --json      # every option, its values and defa
 | `fm_ladder` | `1`, `0` | `0` turns off the YM2612's "ladder effect" distortion (the cartridge has it). |
 | `fm_filter` | `0`, `1` | `1` = a cleaner output low-pass than the console's. |
 | `weapon_level` | `0`-`6` | Every player starts with this weapon level (the original starts at 0 and raises it with pickups). Changes the game. |
+| `lives` | `0`, `inf`, or 1-99 | The lives every player starts with, as the HUD's counter shows them. `0` = the cartridge's 2; `inf` = a lost life still refills the health and halves the weapon level, but the counter never goes down (it shows 9). Changes the game. |
 | `start_stage` | `0`, `2`-`4`, or a section: `1-street`, `1-gem-expo`, `1-warehouse`, `1-parade`, `2-lift`, `2-flight`, `2-clouds`, `2-airship`, `2-beam-ship`, `3-backlot`, `3-cat-head`, `3-mushrooms`, `3-spotted-room`, `3-card-hall`, `3-hatter`, `4-hall`, `4-lab`, `4-tube`, `4-freeze` | A level select: a new game starts at that stage's opening or that section, as the game itself moves on when a section ends. `0` = the beginning. |
 
 ## Check the recompilation against the original

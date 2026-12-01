@@ -696,7 +696,12 @@ static int shift_for(int m, const Planes &p, const Layer &l, int *bar_l, int *ba
        window stays where the 4:3 view is, the bars past the map's ends as before. */
     if (p.vcol) s = 0;
     int left = L - (base + s), right = (base + s + w) - R;
-    *bar_l = left > 0 ? (left > m - s ? m - s : left) : 0;
+    /* the left bar may reach over the game's own x 0-15 cover too, in a scene that has it (the cover
+       goes to the wide left edge, so what it hid shows): a map that starts inside it (the lift $2100:
+       304 px from x 16) showed, past its left end, what the cartridge's cover always hid (the user's
+       playtest, 2026-11-30: no floor, a pipe, at the lift's left edge) */
+    int cover = m8(0xFFF4E8u) ? 16 : 0;   /* RAM_FIXED_SPR (g_SceneFixedSpr) */
+    *bar_l = left > 0 ? (left > m - s + cover ? m - s + cover : left) : 0;
     *bar_r = right > 0 ? (right > m + s ? m + s : right) : 0;
     return s;
 }
@@ -1901,9 +1906,19 @@ static void compute_extent(int *l, int *r)
     int bl, br;
     int s = shift_for(WS_MARGIN, p, lay, &bl, &br);
     if (!lay.valid && is_gameplay()) {
+        /* the street's fold ($1100) from this machine state: s_st is the drawing's (street_now in
+           ws_frame_setup), so content_bars read through pixel_drawn the last DRAWN frame's, or none
+           when nothing is drawn: the game's windows then differed between a played session and its
+           replay, and with --no-render (the user's crash report, 2026-11-30: no-render parted from
+           render at sync 1915, a left bar of 7-38 px where the drawn frames showed the street). A
+           fresh sign memory too: whether a margin pixel is drawn never depends on a sign's state. */
+        Street keep_st = s_st;
+        StreetSaved mem = {};
+        street_now(p, WS_MARGIN, &mem);
         s_vs_logic = 1;
         content_bars(p, WS_MARGIN, &bl, &br);
         s_vs_logic = 0;
+        s_st = keep_st;
     }
     s_rx_l = keep_l;
     s_rx_r = keep_r;

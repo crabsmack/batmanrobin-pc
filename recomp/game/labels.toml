@@ -1806,7 +1806,7 @@ extra_seeds = [
   0x00C19C,  # runtime entry
   0x00C1AC,  # runtime entry
   0x00C1BC,  # runtime entry
-  0x00C1CC,  # computed-entry block
+  0x00C1CC,  # runtime entry
   0x00C1DC,  # runtime entry
   0x00C1EC,  # runtime entry
   0x00C1FC,  # runtime entry
@@ -2059,7 +2059,7 @@ extra_seeds = [
   0x00C888,  # runtime entry
   0x00C88A,  # runtime entry
   0x00C88C,  # computed-entry block
-  0x00C88E,  # computed-entry block
+  0x00C88E,  # runtime entry
   0x00C890,  # runtime entry
   0x00C892,  # runtime entry
   0x00C894,  # runtime entry
@@ -2371,7 +2371,7 @@ extra_seeds = [
   0x00D300,  # runtime entry
   0x00D306,  # runtime entry
   0x00D30C,  # runtime entry
-  0x00D312,  # computed-entry block
+  0x00D312,  # runtime entry
   0x00D318,  # runtime entry
   0x00D31E,  # runtime entry
   0x00D324,  # runtime entry
@@ -5285,7 +5285,6 @@ extra_seeds = [
   0x02417C,  # loc_02417C
   0x0241D0,  # Stage2_ArenaRequestTilt
   0x0241DC,  # loc_0241DC
-  0x0241DE,  # loc_0241DE
   0x0241EA,  # Stage2_LiftInstallVInt
   0x0241FC,  # Stage2_UpdateScroll
   0x02422C,  # loc_02422C

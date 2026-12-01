@@ -726,6 +726,7 @@ static const uint32_t dk_game_functions[] = {
     0x020DDAu,  /* Stage1_StartFireFlicker */
     0x0240EEu,  /* Stage2_LiftStop */
     0x02417Eu,  /* Stage2_LiftArriveTop */
+    0x0241DEu,  /* Stage2_ArenaForceTilt */
     0x0244A8u,  /* Stage2_LiftVIntScroll */
     0x024576u,  /* Stage2_ArenaVIntUpload */
     0x0245E0u,  /* Stage2_ArenaHIntSplit */

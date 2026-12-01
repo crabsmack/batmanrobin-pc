@@ -14,7 +14,22 @@ extern "C" int opt_start_section(void);  /* start_stage: 0 = the cartridge's, el
 /* Main_NewGame's g_SectionId: the section the order table steps from to the start_stage option's
    section (Section_RunNext then goes there first), else the cartridge's 0 (stage 1's opening) */
 #define OPT_START_SECTION(v)     (opt_start_section() ? (uint16_t)opt_start_section() : (uint16_t)(v))
+extern "C" int opt_lives(void);          /* lives (R36): 0 = the cartridge's, 1-99, -1 = inf */
+/* Main_Start's g_StartLives (copied to each player's record +6 when it spawns or continues): the
+   option's count, 9 for inf (what the HUD's one digit can show), else the cartridge's */
+#define OPT_START_LIVES(v)       (opt_lives() < 0 ? (uint16_t)9 : opt_lives() ? (uint16_t)opt_lives() : (uint16_t)(v))
+/* Player_LoseLife's decrement: none with inf (the rest of a lost life still happens: the health
+   refilled, the weapon level halved) */
+#define OPT_LOSE_LIFE(n)         (opt_lives() < 0 ? (uint16_t)(n) : (uint16_t)((n) - 1))
+/* high_fps (platform/native/present.cpp hf_spr_piece): the next sprite adds are one piece's, named by
+   its frame slot, so the frames in between pair it with itself and not with whichever piece of the
+   same object took its place in the depth order; HF_PIECE(0) after them. Presentation only. */
+extern "C" void hf_spr_piece(uint32_t slot);
+#define HF_PIECE(slot)           hf_spr_piece((uint32_t)(slot))
 #else
+#define HF_PIECE(slot)           ((void)0)
 #define OPT_START_WEAPON_LVL(v)  ((uint16_t)(v))
 #define OPT_START_SECTION(v)     ((uint16_t)(v))
+#define OPT_START_LIVES(v)       ((uint16_t)(v))
+#define OPT_LOSE_LIFE(n)         ((uint16_t)((n) - 1))
 #endif
