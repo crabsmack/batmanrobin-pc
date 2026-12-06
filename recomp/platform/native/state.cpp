@@ -151,6 +151,39 @@ std::string state_sections_json(void)
     return o + "}";
 }
 
+/* netplay.cpp's snapshot ring (phase 7): a snapshot as one blob, the section count and each section's
+   length (32-bit, host order: in process only) before the bytes */
+void state_serialize(const Snapshot &snap, std::vector<uint8_t> &out)
+{
+    uint32_t n = (uint32_t)snap.spans.size();
+    out.resize(4 + 4 * (size_t)n + snap.bytes.size());
+    memcpy(out.data(), &n, 4);
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t len = (uint32_t)snap.spans[i].second;
+        memcpy(out.data() + 4 + 4 * (size_t)i, &len, 4);
+    }
+    if (!snap.bytes.empty()) memcpy(out.data() + 4 + 4 * (size_t)n, snap.bytes.data(), snap.bytes.size());
+}
+
+bool state_deserialize(const uint8_t *p, size_t len, Snapshot &snap)
+{
+    uint32_t n;
+    if (len < 4) return false;
+    memcpy(&n, p, 4);
+    if (n != sections().size() || len < 4 + 4 * (size_t)n) return false;
+    snap.spans.clear();
+    size_t at = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t k;
+        memcpy(&k, p + 4 + 4 * (size_t)i, 4);
+        snap.spans.push_back({ at, k });
+        at += k;
+    }
+    if (len != 4 + 4 * (size_t)n + at) return false;
+    snap.bytes.assign(p + 4 + 4 * (size_t)n, p + len);
+    return true;
+}
+
 /* FNV-1a's step on 8-byte words (the tail byte by byte): a few hundred KB a frame */
 uint64_t state_digest(const Snapshot &snap)
 {

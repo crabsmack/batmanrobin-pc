@@ -40,7 +40,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stddef.h>
 #include <string.h>
+
+#include <string>
+#include <vector>
 
 extern "C" {
 #include "video/genesis_machine.h"
@@ -959,6 +963,115 @@ extern "C" void nm_wait_vint(void)
     }
 }
 
+/* BR_SYNC_STATE_IN=N,path (diagnostics; release-video footage): at sync point N, before its row, the
+   game state of a timed run of the engine's runner (its GENESIS_SYNC_STATE_OUT file, exact_sched.c
+   "XSS1": the 68000's registers, work RAM, the VDP up to its host hooks, the H-int latch) put into
+   this run. As the engine's GENESIS_SYNC_STATE_IN puts one into a stepped run: it holds where this
+   run is parked in the same scene loop as the timed run was (the same call chain), because what is
+   not in the file stays this run's own: the fiber's C frames, the flow registers, the Z80 and the
+   sound machines. Work RAM goes in unit by unit as the arena holds it now (the store tags kept: a
+   W-byte unit's big-endian bytes in host order, a plain byte as it is); the 68000 stack is in work
+   RAM, so its frames come with it. Footage only: a TAS's correct state at a section's start for a
+   frame-synchronous run that would desync before reaching it. Off unless set. */
+extern "C" uint8_t *dk_arena;            /* game/runtime/arena.cpp: work RAM, host order per unit */
+extern "C" uint8_t dk_tags[0x10000];     /* ... and each byte's store tag */
+static void wire_pointers(void);
+extern "C" uint32_t dk_native_set_regs(const uint32_t *d, const uint32_t *a, uint16_t sr, uint32_t usp);   /* flow_native.cpp */
+
+static void sync_state_import(uint64_t sync)
+{
+    static int init;
+    static unsigned long long in_n;
+    static char in_p[512];
+    if (!init) {
+        init = 1;
+        const char *e = getenv("BR_SYNC_STATE_IN");
+        if (e && sscanf(e, "%llu,%511[^\n]", &in_n, in_p) != 2) in_n = 0;
+    }
+    /* BR_SYNC_STACK_LOG=A,B: at sync points A..B the 68000 stack's top 16 bytes ($FFFFF0-$FFFFFF), to
+       pair this run's sync point with a timed state's (their stacks must agree: the same wait site) */
+    static unsigned long long log_a, log_b;
+    static int log_init;
+    if (!log_init) {
+        log_init = 1;
+        const char *e = getenv("BR_SYNC_STACK_LOG");
+        if (e && sscanf(e, "%llu,%llu", &log_a, &log_b) != 2) log_a = log_b = 0;
+    }
+    if (log_a && sync >= log_a && sync <= log_b) {
+        fprintf(stderr, "[sync-stack] %llu:", (unsigned long long)sync);
+        for (uint32_t a = 0xFFF0u; a < 0x10000u; a += 4)
+            fprintf(stderr, " %04X%04X", nm_ram_read16(a), nm_ram_read16(a + 2u));
+        fprintf(stderr, "\n");
+    }
+    if (!in_n || sync != in_n) return;
+    FILE *f = fopen(in_p, "rb");
+    std::vector<uint8_t> b;
+    if (f) {
+        uint8_t chunk[65536];
+        size_t n;
+        while ((n = fread(chunk, 1, sizeof chunk, f)) > 0) b.insert(b.end(), chunk, chunk + n);
+        fclose(f);
+    }
+    const size_t vdp_n = offsetof(GVDP, bus_read);
+    if (b.size() < 4 + 0x10000 + vdp_n + 1 || memcmp(b.data(), "XSS1", 4)) {
+        fprintf(stderr, "[sync-state] cannot read %s (%zu bytes)\n", in_p, b.size());
+        exit(2);
+    }
+    const size_t cpu_n = b.size() - 4 - 0x10000 - vdp_n - 1;   /* the engine's CPU struct, not used here */
+    const uint8_t *ram = b.data() + 4 + cpu_n, *vdp = ram + 0x10000;
+    /* The flow runtime's return tokens (game/runtime/flow.cpp: a call from C pushes $F00001 + 2 x its
+       depth where the 68000 pushed a return address, and waits for it): kept where this run has them in
+       the stack's top 256 bytes, so the C frames parked here still find their own. The timed run has
+       the real return address in each such slot (the same call chain). */
+    struct Tok { uint32_t off, v; };
+    std::vector<Tok> toks;
+    for (uint32_t off = 0xFF00u; off + 4u <= 0x10000u; off += 2) {
+        uint32_t v = (uint32_t)nm_ram_read16(off) << 16 | nm_ram_read16(off + 2u);
+        if (v >= 0xF00001u && v < 0xF00201u && (v & 1u)) toks.push_back(Tok{ off, v });
+    }
+    unsigned units = 0, plain = 0;
+    for (uint32_t off = 0; off < 0x10000u;) {
+        uint8_t t = dk_tags[off];
+        uint32_t w = t >> 4;
+        if (!t || (t & 15u) || off + w > 0x10000u) {   /* a plain byte (or a unit cut by the end) */
+            dk_arena[off] = ram[off];
+            dk_tags[off] = 0;
+            off++, plain++;
+            continue;
+        }
+        for (uint32_t k = 0; k < w; k++) dk_arena[off + k] = ram[off + (w - 1u - k)];
+        off += w, units++;
+    }
+    std::string kept;
+    for (const Tok &t : toks) {
+        char one[48];
+        snprintf(one, sizeof one, " $FF%04X=%06X(was %02X%02X%02X%02X)", t.off, t.v, ram[t.off], ram[t.off + 1],
+                 ram[t.off + 2], ram[t.off + 3]);
+        kept += one;
+        nm_ram_write32(t.off, t.v);
+    }
+    fprintf(stderr, "[sync-state] return tokens kept:%s\n", kept.empty() ? " none" : kept.c_str());
+    memcpy(&g_machine.vdp, vdp, vdp_n);
+    wire_pointers();
+    for (unsigned c = 0; c < GVDP_CRAM_ENTRIES; c++) colour_cb(nullptr, c, g_machine.vdp.cram[c]);
+    hf_invalidate();
+    /* the registers (M68KState: D[8], A[8], SR u16 at 64, PC at 68, USP at 72): A7 with its stack */
+    uint32_t a7_was = 0, a7 = 0;
+    if (cpu_n >= 76) {
+        uint32_t d[8], a[8], usp;
+        uint16_t sr;
+        const uint8_t *c = b.data() + 4;
+        memcpy(d, c, 32);
+        memcpy(a, c + 32, 32);
+        memcpy(&sr, c + 64, 2);
+        memcpy(&usp, c + 72, 4);
+        a7 = a[7];
+        a7_was = dk_native_set_regs(d, a, sr, usp);
+    }
+    fprintf(stderr, "[sync-state] loaded %s at sync %llu (work RAM: %u units, %u plain bytes; VDP %zu bytes; "
+            "A7 %08X, was %08X)\n", in_p, (unsigned long long)sync, units, plain, vdp_n, a7, a7_was);
+}
+
 /* A game function entered: at depth 0, DK_SYNC_PC is the sync point (its row, then the runner
    frame ends: the fiber parks until the host runs the next). */
 extern "C" void nm_entry(uint32_t addr)
@@ -967,6 +1080,7 @@ extern "C" void nm_entry(uint32_t addr)
     if (s.depth || addr != DK_SYNC_PC) return;
     s.sync_no++;
     s_progress = s_progress + 1;
+    sync_state_import(s.sync_no);
     nm_on_sync(s.sync_no, s.frame_no);
     /* the watchdog's control (NOTES "The native watchdog"): BR_PLANT_HANG=S spins the game thread
        for ever at sync point S, with no V-int and no sync point, as a game stuck on a RAM flag */

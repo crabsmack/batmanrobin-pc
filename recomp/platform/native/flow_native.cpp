@@ -42,6 +42,19 @@ extern "C" void dk_native_start(uint32_t entry_pc)
     dk::flow::reset(entry_pc);
 }
 
+/* machine.cpp's BR_SYNC_STATE_IN: a timed run's 68000 registers (the engine's M68KState: D0-D7, A0-A7,
+   SR, PC, USP) as the register record, so A7 and the stack it points into are the timed run's together.
+   Returns this run's A7 before (the log compares the two). */
+extern "C" uint32_t dk_native_set_regs(const uint32_t *d, const uint32_t *a, uint16_t sr, uint32_t usp)
+{
+    uint32_t was = g_regs.a[7];
+    for (int i = 0; i < 8; i++) g_regs.d[i] = d[i];
+    for (int i = 0; i < 8; i++) g_regs.a[i] = a[i];
+    g_regs.sr = sr;
+    g_regs.usp = usp;
+    return was;
+}
+
 extern "C" void dk_native_interrupt(unsigned level, uint32_t pc) { dk::flow::interrupt(level, pc); }
 extern "C" uint16_t dk_native_sr(void) { return g_regs.sr; }
 

@@ -31,6 +31,23 @@ foreach(NATIVE_FONT "k_font_karla:Karla-Regular.ttf" "k_font_roboto:Roboto-Mediu
 endforeach()
 file(CONFIGURE OUTPUT "${NATIVE_FONTS_H}" CONTENT "${NATIVE_FONTS_BODY}" @ONLY)
 
+# Phase 7 (docs/phases/P7-online.md R1): rollback netplay through the engine's libraries, linked
+# directly (recomp-net: sessions, transports, the rollback driver; rbengine: the snapshot ring), with
+# the runner's own host table (netplay.cpp). ICE (R2) needs libjuice, which recomp-net fetches (a
+# pinned, hashed release) when the engine has no copy. From the X-Men 2 port's native.cmake.
+option(BR_NETPLAY_ICE "Netplay over ICE (libjuice)" ON)
+set(RNET_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(RNET_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(RNET_BUILD_MODULE OFF CACHE BOOL "" FORCE)
+set(RBE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(RNET_ENABLE_ICE ${BR_NETPLAY_ICE} CACHE BOOL "" FORCE)
+if(NOT TARGET recomp_net)
+    add_subdirectory("${RECOMP_ROOT}/external/recomp-net" "${CMAKE_BINARY_DIR}/recomp-net" EXCLUDE_FROM_ALL)
+endif()
+if(NOT TARGET retcomm_rbengine)
+    add_subdirectory("${RECOMP_ROOT}/external/rbengine" "${CMAKE_BINARY_DIR}/rbengine" EXCLUDE_FROM_ALL)
+endif()
+
 function(native_runner TARGET)
     cmake_parse_arguments(NR "" "" "SOURCES;DEFS" ${ARGN})
     add_executable(${TARGET} ${NR_SOURCES}
@@ -59,6 +76,9 @@ function(native_runner TARGET)
         "${NATIVE_IMGUI}/backends/imgui_impl_sdlrenderer2.cpp"
         "${NATIVE_DIR}/crash_report.cpp"
         "${NATIVE_DIR}/capture.cpp"
+        "${NATIVE_DIR}/netplay.cpp"
+        "${NATIVE_DIR}/room.cpp"
+        "${NATIVE_DIR}/joincode.cpp"
         "${CMAKE_SOURCE_DIR}/game/runtime/crash_win.cpp"
         "${RUNNER_ROOT}/fiber_compat.c"
         "${RUNNER_ROOT}/video/genesis_vdp.c"
@@ -82,7 +102,7 @@ function(native_runner TARGET)
     target_include_directories(${TARGET} PRIVATE ${GAME_INCLUDE_DIRS} "${CMAKE_SOURCE_DIR}/game/include"
                                "${CMAKE_SOURCE_DIR}/platform" "${NATIVE_DIR}" "${NATIVE_IMGUI}" "${NATIVE_IMGUI}/backends"
                                "${NATIVE_FONTS_DIR}")
-    target_link_libraries(${TARGET} PRIVATE SDL2::SDL2main SDL2::SDL2)
+    target_link_libraries(${TARGET} PRIVATE SDL2::SDL2main SDL2::SDL2 recomp_net retcomm_rbengine)
     if(WIN32)
         target_link_libraries(${TARGET} PRIVATE comdlg32)   # host_sdl.cpp's ROM picker
     endif()

@@ -316,11 +316,69 @@ void options_toggle_high_fps(void)
     host_osd(g_opt.high_fps ? ("HIGH FPS: " + std::to_string(g_opt.high_fps)).c_str() : "HIGH FPS: OFF");
 }
 
+/* ---- online play (phase 7 R3, docs/phases/P7-online.md): the host's game options, sealed ---------------
+   The options that change the game are the host's; every seat takes them before tick 0 (netplay.cpp's
+   seal). The picture's and the sound's stay each player's own. widescreen is both: its 16:9-gameplay
+   value changes the game, so it is sealed as `gameplay` (1: everyone plays it, F10 refused; 0: a seat's
+   own 16:9-gameplay becomes the presentation 16:9, and F10 steps 0 <-> 16:9 only). */
+static int s_online;    /* 1 in an online session */
+static int s_sealed_gameplay;
+
+static const char *const k_game_options[] = { "lives", "weapon_level", "start_stage" };
+
+std::string options_game_text(void)
+{
+    std::string s;
+    for (const char *k : k_game_options) s += std::string(k) + "=" + find(k)->value + ",";
+    s += std::string("gameplay=") + (g_opt.widescreen_gameplay ? "1" : "0");
+    return s;
+}
+
+bool options_adopt_game(const std::string &t)
+{
+    std::map<std::string, std::string> kv;
+    for (size_t p = 0; p <= t.size(); ) {
+        size_t c = t.find(',', p);
+        if (c == std::string::npos) c = t.size();
+        std::string e = t.substr(p, c - p);
+        p = c + 1;
+        size_t eq = e.find('=');
+        if (eq == std::string::npos) return false;
+        kv[e.substr(0, eq)] = e.substr(eq + 1);
+    }
+    for (const char *k : k_game_options) {
+        auto it = kv.find(k);
+        if (it == kv.end() || !valid(*find(k), it->second)) return false;
+    }
+    auto g = kv.find("gameplay");
+    if (g == kv.end() || (g->second != "0" && g->second != "1")) return false;
+    for (const char *k : k_game_options) find(k)->value = kv[k];
+    options_online(g->second == "1");
+    return true;
+}
+
+void options_online(int gameplay)
+{
+    s_online = 1;
+    s_sealed_gameplay = gameplay;
+    std::string &w = find("widescreen")->value;
+    if (gameplay) w = "16:9-gameplay";
+    else if (w == "16:9-gameplay") w = "16:9";
+    apply();
+}
+
+int options_is_online(void) { return s_online; }
+
 void options_toggle_widescreen(void)
 {
     std::string &v = find("widescreen")->value;
+    if (s_online && s_sealed_gameplay) {   /* the host's 16:9-gameplay: the game's, not this seat's */
+        host_osd("WIDESCREEN: THE HOST'S (16:9 GAMEPLAY)");
+        return;
+    }
     if (v == "auto") v = effective(*find("widescreen"));   /* the next after what auto showed (R36) */
-    v = v == "0" ? "16:9" : v == "16:9" ? "16:9-gameplay" : "0";
+    if (s_online) v = v == "0" ? "16:9" : "0";   /* online: presentation only (R3) */
+    else v = v == "0" ? "16:9" : v == "16:9" ? "16:9-gameplay" : "0";
     apply();
     crash_log_option("widescreen", v.c_str());
     fprintf(stderr, "[native] F10: widescreen=%s\n", v.c_str());

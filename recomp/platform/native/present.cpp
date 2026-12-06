@@ -704,7 +704,7 @@ static int draw(const Cap &c, const Cap *p, double alpha, uint32_t *fb, int stri
             const LineRec *pl = p && line < p->lines && same_geometry(cl.reg, p->line[line].reg) ? &p->line[line] : nullptr;
             int hpx = plane_px(cl.reg[16] >> 4), mw = 0;
             for (int i = 0; i < WS_COLS; i++) {
-                if (!cl.ws_set[i]) { gvdp_clear_ws_vscroll_column(GVDP_WS_VCOL_FIRST + i); continue; }
+                if (!cl.ws_set[i]) { ws_vcol_clear(GVDP_WS_VCOL_FIRST + i); continue; }
                 uint16_t ab[2] = { cl.ws_val[i][0], cl.ws_val[i][1] };
                 for (int k = 0; pl && pl->ws_set[i] && k < 2; k++) {
                     int mk = 0;
@@ -712,7 +712,7 @@ static int draw(const Cap &c, const Cap *p, double alpha, uint32_t *fb, int stri
                     if (mk) ab[k] = (uint16_t)x;
                     mw |= mk;
                 }
-                gvdp_set_ws_vscroll_column(GVDP_WS_VCOL_FIRST + i, ab[0], ab[1]);
+                ws_vcol_set(GVDP_WS_VCOL_FIRST + i, ab[0], ab[1]);
             }
             moved_line |= mw;
             line_moved |= mw;
@@ -751,8 +751,8 @@ static int draw(const Cap &c, const Cap *p, double alpha, uint32_t *fb, int stri
     if (c.ws_any && c.lines > 0) {   /* the margin columns as the machine's last line left them */
         const LineRec &last = c.line[c.lines - 1];
         for (int i = 0; i < WS_COLS; i++) {
-            if (last.ws_set[i]) gvdp_set_ws_vscroll_column(GVDP_WS_VCOL_FIRST + i, last.ws_val[i][0], last.ws_val[i][1]);
-            else gvdp_clear_ws_vscroll_column(GVDP_WS_VCOL_FIRST + i);
+            if (last.ws_set[i]) ws_vcol_set(GVDP_WS_VCOL_FIRST + i, last.ws_val[i][0], last.ws_val[i][1]);
+            else ws_vcol_clear(GVDP_WS_VCOL_FIRST + i);
         }
     }
     /* counted (enh_scroll_frame): per-line scroll with something to interpolate. A frame whose

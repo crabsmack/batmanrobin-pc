@@ -980,6 +980,13 @@ extern "C" size_t snd_state_save(uint8_t *dst, size_t cap)
         held.push_back(e.value);
     }
     Blob b{ dst, 0, dst ? cap : 0 };
+    if (getenv("BR_SND_PARTS") && dst) {   /* diagnostics: each part's size, once */
+        static int said;
+        if (!said++)
+            fprintf(stderr, "[sound] state parts: st %zu fm1 %zu fm2 %zu held %zu ym %zu psg %zu events %zu\n", st.size(),
+                    synth_bytes(s_fm1).size(), synth_bytes(s_fm2).size(), held.size(), engine_part(ym2612_rb_save).size(),
+                    engine_part(psg_rb_save).size(), engine_part(audio_event_rb_save).size());
+    }
     b.part(st);
     b.part(synth_bytes(s_fm1));
     b.part(synth_bytes(s_fm2));

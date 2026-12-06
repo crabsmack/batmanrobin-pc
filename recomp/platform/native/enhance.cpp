@@ -438,6 +438,8 @@ std::string enh_json(int with_render)
              u64(w.streamed_cells_left) + ", \"streamed_cells_right\": " + u64(w.streamed_cells_right) +
              ", \"sprites_lost\": " + u64(w.sprites_lost) +
              ", \"hud_misplaced\": " + u64(w.hud_misplaced) + ", \"bars_unneeded\": " + u64(w.bars_unneeded) +
+             ", \"barred_frames\": " + u64(w.barred_frames) + ", \"game_cells_off_map\": " +
+             u64(w.game_cells_off_map) +
              ", \"edge_clamped_columns\": " + u64(w.edge_clamped_columns) + ", \"centre_mismatch\": " +
              u64(w.centre_mismatch) + ", \"host_sprites_checked\": " + u64(w.host_sprites_checked) +
              ", \"host_sprites_misplaced\": " + u64(w.host_sprites_misplaced) + ", \"host_shift_frames\": " +

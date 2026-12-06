@@ -28,6 +28,9 @@ grant any rights in the original game.
 | [Dear ImGui](https://github.com/ocornut/imgui) (Omar Cornut), `recomp/platform/native/external/imgui/` | The launcher's window | MIT |
 | [librashader](https://github.com/SnowflakePowered/librashader) (chyyran and contributors) | RetroArch shader presets on the picture (`shader_preset`): its C headers vendored in `recomp/platform/native/external/librashader/`, the library loaded at run time from `librashader.dll` (Windows) or `librashader.so` (Linux) | headers MIT; the library MPL-2.0, unmodified v0.12.0 (source at the link): on Windows the upstream release, fetched by `recomp/platform/native/native.cmake`; on Linux built from the release's source (tag `librashader-v0.12.0`, commit `87e8a97b`) by `tools/librashader_linux.py` |
 | [Karla](https://github.com/googlefonts/karla), [Roboto](https://github.com/googlefonts/roboto), `recomp/platform/native/external/fonts/` | The launcher's fonts | SIL OFL 1.1, Apache 2.0 |
+| [recomp-net](https://github.com/RetroPortingToolKit/recomp-net), in the engine submodule (`recomp/engine/external/recomp-net`) | Online play: sessions, transports, the rollback driver | MIT |
+| [rbengine](https://github.com/RetroPortingToolKit/rbengine), in the engine submodule (`recomp/engine/external/rbengine`) | Online play: the rollback snapshot ring | MIT |
+| [libjuice](https://github.com/paullouisageneau/libjuice) (Paul-Louis Ageneau) | Online play through routers (ICE, STUN) | MPL-2.0, v1.7.2 unmodified (fetched by recomp-net's CMake from the link, with its source there) |
 | [The Macro Assembler AS](http://john.ccac.rwth-aachen.de:8000/as/) | `tools/as/`: assembles the disassembly | GPL v2 |
 | EZGames69's TAS, [TASVideos 6248M](https://tasvideos.org/6248M) | The input `recomp/verify.py` plays (not included: download it) | TASVideos' terms |
 

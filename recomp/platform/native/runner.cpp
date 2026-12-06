@@ -22,7 +22,7 @@
  *   --render-from F    (--benchmark) no picture before runner frame F (a probe's fast lead-in)
  *   --audio-hash       (--benchmark) the sound output made headless and hashed (audio counters)
  *   --suppress-sfx     (--benchmark) the effect window's writes dropped (E6's reference run)
- *   --record-inputs F  (played) the session's pads written to F at its end, as an input script that
+ *   --record-inputs F  (played, or a --benchmark netplay seat) the session's pads written to F at its end, as an input script that
  *                      replays it (crash_report.h); with BR_CAPTURE / BR_WAV a replay renders it to
  *                      a video and the sound's stems at any options (capture.cpp)
  *   At exit: [dkit] options {...} (the effective values) and [dkit] enhance {...} (enhance.h).
@@ -82,6 +82,8 @@ extern "C" {
 #include "launcher.h"
 #include "rewind.h"
 #include "state.h"
+#include "netplay.h"
+#include "room.h"
 
 #ifdef _WIN32
 #include <io.h>
@@ -368,6 +370,11 @@ static void maybe_dump_sync(uint64_t sync, const uint8_t *work_ram, const uint8_
    runner frame (fb_centre is that frame's picture, as --fb's hash is), then gets them. Without
    them, the row is written at once, as phase 5's. */
 static int s_extra_cols;
+/* online (phase 7, netplay.h): each sync row and each tick's digest kept until the session's end, as
+   its final timeline (a rollback writes the ticks it runs again over the ones it replaces) */
+struct NpRow { uint64_t tick; std::string row; };
+static int s_np_buffer;
+static std::vector<NpRow> s_np_rows;
 static char s_row[200];
 static int s_row_pending;
 static uint32_t s_row_game;
@@ -402,6 +409,12 @@ extern "C" void nm_on_sync(uint64_t sync, uint64_t frame)
              crc32_bytes(im.z80, sizeof im.z80),
              DK_SCENE_ADDR ? (unsigned)((uint32_t)im.ram[sa] << 24 | (uint32_t)im.ram[(sa + 1u) & 0xFFFFu] << 16
                                         | (uint32_t)im.ram[(sa + 2u) & 0xFFFFu] << 8 | im.ram[(sa + 3u) & 0xFFFFu]) : 0u);
+    if (s_np_buffer) {   /* online (phase 7): a rollback runs ticks again, so rows wait for the session's end */
+        if (s_np_rows.size() <= sync) s_np_rows.resize(sync + 1);
+        s_np_rows[sync].tick = nm_frame_no() - 1;
+        s_np_rows[sync].row = s_row;
+        return;
+    }
     if (!s_extra_cols) {
         fputs(s_row, s_sync);
         fputc('\n', s_sync);
@@ -733,6 +746,90 @@ static void usage(void)
 
 static int play(void);
 
+/* ======================================================================== */
+/* Phase 7 (docs/phases/P7-online.md): the session machine and its canonical digest */
+
+static int s_session;               /* --session: played frames headless (each extra V-int a tick) */
+static const char *s_digest_path;   /* --digest F: tick,digest each tick */
+static int s_digest_fb;             /* --digest-fb: ... and the tick's picture hash */
+static FILE *s_digest;
+
+/* The canonical digest (P7-online.md Definitions): game_crc32 of the exporter's image (--game-rows':
+   work RAM less the sync rows' masks and view_masks.h, VRAM less the planes and the sprite table, CRAM,
+   VSRAM) in the high half, the Z80's 8 KB's CRC-32 in the low. Every byte is the 68000's or the Z80's
+   view, so a Windows and a Linux seat compare it; the picture's state (a seat's own 16:9 view, sprite
+   limits) is out of it. parts: the game's, the Z80's, the sync count. */
+uint64_t main_np_digest(uint64_t parts[3])
+{
+    static DkImage im;
+    dk_export(&im);
+    if (s_nsegs < 0) ram_mask_build();
+    uint32_t game = enh_game_crc(&im, s_crc_mask), z80 = crc32_bytes(im.z80, sizeof im.z80);
+    if (parts) {
+        parts[0] = game;
+        parts[1] = z80;
+        parts[2] = nm_sync_count();
+    }
+    return (uint64_t)game << 32 | z80;
+}
+
+/* the digest rows of a session (netplay: buffered by tick until its end, a rollback overwriting) */
+static std::vector<std::string> s_np_digests;
+
+static uint64_t s_two_player_ticks, s_session_ticks;   /* the session line: what the input reached */
+
+static void digest_row(uint64_t tick, int rendered)
+{
+    char line[80];
+    uint64_t d = main_np_digest(nullptr);
+    s_session_ticks++;
+    if (nm_ram_read16(0xFFF636u) == 2) s_two_player_ticks++;   /* g_PlayersInPlay: both players in play */
+    if (s_digest_fb) {
+        int w, h;
+        uint64_t fb = rendered ? fb_hash(&w, &h) : 0;
+        snprintf(line, sizeof line, "%llu,%016llx,%016llx\n", (unsigned long long)tick, (unsigned long long)d,
+                 (unsigned long long)fb);
+    } else {
+        snprintf(line, sizeof line, "%llu,%016llx\n", (unsigned long long)tick, (unsigned long long)d);
+    }
+    if (s_np_buffer) {
+        if (s_np_digests.size() <= tick) s_np_digests.resize(tick + 1);
+        s_np_digests[tick] = line;
+    } else if (s_digest) {
+        fputs(line, s_digest);
+    }
+}
+
+/* at exit, a run with digests: how many ticks it ran and how many had both players in play (the
+   netplay inputs are checked by what they reach) */
+static void report_session(void)
+{
+    fprintf(stderr, "[dkit] session {\"ticks\": %llu, \"two_players\": %llu}\n", (unsigned long long)s_session_ticks,
+            (unsigned long long)s_two_player_ticks);
+    fflush(stderr);
+}
+
+void main_np_write_rows(uint64_t ticks)
+{
+    if (s_sync)
+        for (const NpRow &r : s_np_rows)
+            if (!r.row.empty() && r.tick < ticks) fprintf(s_sync, "%s\n", r.row.c_str());
+    if (s_digest)
+        for (uint64_t t = 0; t < ticks && t < s_np_digests.size(); t++) fputs(s_np_digests[t].c_str(), s_digest);
+    if (s_sync) fflush(s_sync);
+    if (s_digest) fflush(s_digest);
+    s_np_buffer = 0;
+    s_np_rows.clear();
+}
+
+int main_pad_type(int port) { return s_types[port & 1]; }
+void main_set_pad_types(int t1, int t2)
+{
+    s_types[0] = t1;
+    s_types[1] = t2;
+    nm_set_pad_types(t1, t2);
+}
+
 int main(int argc, char **argv)
 {
     options_init(&argc, argv);   /* settings.ini [options], then --options (exits after --options --json) */
@@ -759,6 +856,12 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--launcher")) launcher = 1;          /* show it, whatever settings.ini says */
         else if (!strcmp(a, "--no-launcher")) launcher = 0;       /* ... or not, this once */
         else if (!strcmp(a, "--no-messagebox")) host_messages_print(1);   /* every message to stderr instead */
+        else if (!strcmp(a, "--session")) s_session = 1;                  /* phase 7: played frames, headless */
+        else if (!strcmp(a, "--digest") && i + 1 < argc) s_digest_path = argv[++i];
+        else if (!strcmp(a, "--digest-fb")) s_digest_fb = 1;               /* ... with each tick's picture hash */
+        else if (netplay_arg(argc, argv, &i)) {}                           /* --netplay ... (netplay.cpp) */
+        else if (!strcmp(a, "--router-check"))   /* room.cpp: ask the router to forward a port, as a host would */
+            return room_router_check(i + 1 < argc && argv[i + 1][0] != '-' ? atoi(argv[i + 1]) : 7000);
         else if (a[0] == '-' && a[1] == '-') fprintf(stderr, "[native] ignoring %s\n", a);
         else if (!rom) rom = a;
         else { usage(); return 2; }
@@ -770,21 +873,48 @@ int main(int argc, char **argv)
        show the launcher and find the ROM. A harness run passes a ROM and --benchmark: none of this. */
     const int played = !benchmark;
     s_played_messages = played;
-    if (played) host_detach_lone_console();
+    if (played) {
+        /* a double-click's log goes to batmanrobin.log beside the program (BR_LOG=FILE: always, to FILE), the
+           run before's kept as batmanrobin.prev.log: what a player attaches to a report (online play above all) */
+        const char *log = getenv("BR_LOG");
+        if (host_detach_lone_console() || (log && *log))
+            host_log_to_file(log && *log ? log : (options_exe_dir() + "/batmanrobin.log").c_str());
+    }
     const char *play_script = getenv("BR_PLAY_SCRIPT");
     const char *no_launcher = getenv("GENESIS_NO_LAUNCHER");
     if (launcher < 0)   /* a double-click: no ROM, no input script, not the kit's harness, not turned off */
-        launcher = played && !rom && !script && !(play_script && *play_script) &&
+        launcher = played && !rom && !script && !(play_script && *play_script) && !netplay_enabled() &&
                    !(no_launcher && *no_launcher && strcmp(no_launcher, "0")) &&
                    options_ini_get("launcher", "show", "1") != "0";
     std::string found;
     if (launcher && played) {
-        if (!launcher_run(rom ? std::string(rom) : find_rom(false), &found)) return 0;   /* Quit: nothing ran */
+        /* the launcher hands back the ROM and, for online play, the --netplay arguments a command line
+           would give (phase 7); the options it set are applied already */
+        static LaunchPlan lp;   /* netplay_arg keeps pointers into its strings */
+        if (!launcher_run(rom ? std::string(rom) : find_rom(false), &lp)) return 0;   /* Quit: nothing ran */
+        found = lp.rom;
         if (const char *d = getenv("BR_LAUNCHER_DRYRUN"); d && *d && strcmp(d, "0")) {   /* the test: the plan */
-            printf("[launcher] plan {\"rom\": \"%s\", \"options\": %s}\n", found.c_str(), options_effective_json().c_str());
+            auto js = [](const std::string &s) {   /* a JSON string (Windows paths have backslashes) */
+                std::string o = "\"";
+                for (char c : s) {
+                    if (c == '"' || c == '\\') o += '\\';
+                    o += c;
+                }
+                return o + "\"";
+            };
+            std::string args;
+            for (const std::string &a : lp.netplay) args += (args.empty() ? "" : ", ") + js(a);
+            printf("[launcher] plan {\"rom\": %s, \"netplay\": [%s], \"options\": %s}\n", js(found).c_str(), args.c_str(),
+                   options_effective_json().c_str());
             fflush(stdout);
             return 0;
         }
+        static std::vector<char *> av;
+        av.assign(1, argv[0]);
+        for (std::string &a : lp.netplay) av.push_back(&a[0]);
+        av.push_back(nullptr);
+        for (int i = 1; i + 1 < (int)av.size(); i++)
+            if (!netplay_arg((int)av.size() - 1, av.data(), &i)) { fprintf(stderr, "[native] launcher: bad argument %s\n", av[i]); return 2; }
         rom = found.c_str();
     }
     if (!rom) {
@@ -795,7 +925,12 @@ int main(int argc, char **argv)
     load_rom(rom);   /* refuses anything but the cartridge (exit 2) */
     crash_report_install(rom, !benchmark);   /* a stop leaves crash-reports/<time>/ (R27) */
     if (record) {
-        if (benchmark) { fprintf(stderr, "--record-inputs is for played sessions (a replay has its script)\n"); return 2; }
+        /* a netplay seat's played inputs differ from its script where a rollback's replay passed ticks the
+           engine never sampled (phase 7 R7): they are what its game played, tools/netplay.py replays them */
+        if (benchmark && !netplay_enabled()) {
+            fprintf(stderr, "--record-inputs is for played sessions and netplay seats (a replay has its script)\n");
+            return 2;
+        }
         crash_log_record(record);
     } else if (!benchmark && options_ini_get("record", "inputs", "0") == "1") {
         crash_log_record_session();   /* playtests: settings.ini [record] inputs = 1 */
@@ -838,6 +973,22 @@ int main(int argc, char **argv)
         return 2;
     }
 
+    if (netplay_enabled() || s_session || s_digest_path) {   /* phase 7 (docs/phases/P7-online.md) */
+        if (plan || present_log || g_enh_flags.flip >= 0 || g_enh_flags.game_rows || g_enh_flags.hash_centre ||
+            g_enh_flags.render_from || getenv("BR_REWIND_KEYS")) {
+            fprintf(stderr, "--netplay, --session and --digest: no --branch-plan, --present-log, --flip, --game-rows, "
+                            "--hash-centre, --render-from or BR_REWIND_KEYS\n");
+            return 2;
+        }
+        if (s_digest_path && !benchmark) { fprintf(stderr, "--digest is for --benchmark runs\n"); return 2; }
+        if (s_digest_fb && (no_render || !s_digest_path)) { fprintf(stderr, "--digest-fb needs --digest and a picture\n"); return 2; }
+        if (netplay_enabled()) s_session = 1;   /* a seat runs the session machine */
+        if (benchmark && !s_session) { fprintf(stderr, "--digest needs --session (or --netplay)\n"); return 2; }
+        if (s_digest_path && !(s_digest = fopen(s_digest_path, "w"))) { fprintf(stderr, "cannot write %s\n", s_digest_path); return 2; }
+        if (s_digest) fprintf(s_digest, s_digest_fb ? "tick,digest,fb_fnv1a64\n" : "tick,digest\n");
+        if (s_digest) atexit(report_session);
+    }
+
     dk_install_crash_trace();
     crc_init();
     sync_init();
@@ -845,6 +996,17 @@ int main(int argc, char **argv)
     nm_set_pad_types(s_types[0], s_types[1]);
     capture_init();   /* BR_CAPTURE: the pictures to a video (capture.cpp) */
     if (!benchmark) return play();
+
+    if (s_session) nm_set_play(1);   /* phase 7: each extra V-int of an interval is a host frame (a tick) */
+    if (netplay_enabled()) {         /* a harness seat: headless, its pads from its script's column */
+        nm_set_render(!no_render);
+        hf_init();
+        atexit(report_counters);
+        if (script && !ns_load(script)) return 2;
+        ns_tick(0);
+        s_np_buffer = 1;
+        netplay_run(benchmark);      /* never returns */
+    }
 
     nm_set_render(!no_render);
     enh_present_init(present_log);
@@ -893,6 +1055,7 @@ int main(int argc, char **argv)
         hf_frame_done();   /* this frame's last display is R_(k-1) for the next */
         s_last_frame = ++s_ticks;
         frame_num++;
+        if (s_digest) digest_row(frame_num - 1, rendered);   /* phase 7: tick frame_num-1's digest */
         ns_tick(frame_num);
         if (ns_should_exit()) {
             fprintf(stderr, "[input_script] exiting per script directive (code=%d)\n", ns_exit_code());
@@ -1011,6 +1174,103 @@ static void report_played(void)
 /* ======================================================================== */
 /* Played: the window, the controllers, the sound; one host frame per displayed frame */
 
+/* the picture to the window: high_fps's clock counts host frames (a rewind step or a held picture is
+   one too), so a load moves nothing on it; the interpolator's previous frame goes with a load.
+   `frame` is the host frame shown (1-based, counting held pictures). */
+static void show(uint64_t frame, const uint32_t *fb, int stride, int w, int h)
+{
+    static uint64_t clock_from;
+    static int clock_on;
+    static std::vector<uint32_t> between((size_t)512 * 480);
+    const double T_US = 896040.0 * 1e6 / 53693175.0;   /* one NTSC frame: the present clock's unit */
+    if (g_opt.high_fps > 0) {
+        /* high_fps (R3, R28): R_k is made; the span (k-1)T..kT in even parts (enh_between_times)
+           shows it moved back toward R_(k-1) (present.cpp), then R_k at kT (host_present_at
+           waits for each time) */
+        if (!clock_on) { clock_on = 1; clock_from = frame - 1; host_present_clock_reset(); }
+        uint64_t k = frame - clock_from;
+        if (k >= 2) {
+            double t0 = (double)(k - 1) * T_US, t1 = (double)k * T_US, ts[64];
+            int nb = enh_between_times(t0, t1, g_opt.high_fps, ts, 64);
+            for (int j = 0; j < nb; j++)
+                if (hf_interpolate(k, (ts[j] - t0) / T_US, between.data(), 512, w, h))
+                    host_present_at(between.data(), 512, w, h, ts[j]);
+        }
+        host_present_at(fb, stride, w, h, (double)k * T_US);
+    } else {
+        if (clock_on) { clock_on = 0; host_present_clock_reset(); }
+        host_present(fb, stride, w, h);
+    }
+    hf_frame_done();
+}
+
+/* ---- online play's ticks (netplay.cpp drives them; netplay.h) ---- */
+
+static uint64_t s_np_shown;    /* played: host frames shown (the present clock's count) */
+static uint64_t s_ns_at;       /* the script's directive time (ns_tick), moved forward only */
+
+uint16_t main_local_pad(uint64_t frame, int col)
+{
+    if (ns_active()) {   /* the harness: column col of the seat's script, at host frame `frame` */
+        while (s_ns_at + 1 < frame) ns_tick(++s_ns_at);
+        return frame_pad(col & 1);
+    }
+    uint16_t pads[2] = { 0, 0 };
+    if (s_played_run) host_input(pads);   /* online, a player plays with player 1's controls */
+    return pads[0];
+}
+
+void main_np_tick(const uint16_t pads[2], int replay)
+{
+    uint16_t q1 = s_types[0] == 1 ? pads[0] : (uint16_t)(pads[0] & 0xFFu);
+    uint16_t q2 = s_types[1] == 1 ? pads[1] : (uint16_t)(pads[1] & 0xFFu);
+    crash_log_frame(q1, q2);
+    nm_set_pads(q1, q2);
+    nm_run_frame();
+    if (nm_game_stopped()) {
+        fprintf(stderr, "[native] the game stopped\n");
+        crash_report_write("the game stopped (its machine ended the run)");
+        exit(1);
+    }
+    uint64_t tick = nm_frame_no() - 1;
+    int stride, w, h;
+    const uint32_t *fb = nullptr;
+    if (s_played_run) {
+        if (replay) host_audio_quiet();
+        else host_audio(++s_np_shown);
+    } else {
+        host_audio_quiet();   /* headless: the chips run and their buffers drain as a played seat's, nothing heard */
+    }
+    if (!replay) {
+        fb = nm_framebuffer(&stride, &w, &h);
+        capture_frame(fb, stride, w, h);   /* BR_CAPTURE (capture.cpp) */
+        if (s_played_run) show(s_np_shown, fb, stride, w, h);
+        else hf_frame_done();
+    }
+    if (s_digest) digest_row(tick, !replay);
+}
+
+void main_np_slip(double us) { if (s_played_run) host_slip(us); }
+
+/* the session's input log (crash_report.h: the report's inputs, --record-inputs) where each tick began,
+   so a rollback's replay writes over the ticks it replaces; 256 ticks kept, more than the driver's
+   snapshot ring (64) */
+static std::vector<uint8_t> s_np_log_at[256];
+static uint32_t s_np_log_tick[256];
+
+void main_np_log_mark(uint32_t tick)
+{
+    crash_log_position(s_np_log_at[tick & 255]);
+    s_np_log_tick[tick & 255] = tick;
+}
+
+void main_np_log_back(uint32_t tick)
+{
+    if (s_np_log_tick[tick & 255] == tick && !s_np_log_at[tick & 255].empty())
+        crash_log_back_to(s_np_log_at[tick & 255].data(), s_np_log_at[tick & 255].size());
+    while (!s_np_rows.empty() && (s_np_rows.back().row.empty() || s_np_rows.back().tick >= tick)) s_np_rows.pop_back();
+}
+
 static int play(void)
 {
     if (!host_open(DK_TITLE)) return 1;
@@ -1018,12 +1278,13 @@ static int play(void)
     nm_set_render(1);
     hf_init();
     s_played_run = 1;
+    if (netplay_enabled()) {   /* online (phase 7 R4): no quick saves, rewind or level skip; the session runs */
+        atexit(report_played);
+        netplay_run(0);
+    }
     rewind_init(1);   /* quick saves and rewind: F5-F7, Rewind held */
     atexit(report_played);
-    uint64_t frame = 0, clock_from = 0;
-    int clock_on = 0;
-    static std::vector<uint32_t> between((size_t)512 * 480);
-    const double T_US = 896040.0 * 1e6 / 53693175.0;   /* one NTSC frame: the present clock's unit */
+    uint64_t frame = 0;
     /* BR_PLAY_SCRIPT=F: the pads from an input script instead of the controllers, one script frame
        per played frame (the crash report's log is checked against it: R27); its EXIT ends the run */
     const char *play_script = getenv("BR_PLAY_SCRIPT");
@@ -1031,33 +1292,11 @@ static int play(void)
         if (!ns_load(play_script)) return 2;
         ns_tick(0);
     }
-    /* the picture to the window: high_fps's clock counts host frames (a rewind step or a held picture is
-       one too), so a load moves nothing on it; the interpolator's previous frame goes with a load */
-    auto show = [&](const uint32_t *fb, int stride, int w, int h) {
-        if (g_opt.high_fps > 0) {
-            /* high_fps (R3, R28): R_k is made; the span (k-1)T..kT in even parts (enh_between_times)
-               shows it moved back toward R_(k-1) (present.cpp), then R_k at kT (host_present_at
-               waits for each time) */
-            if (!clock_on) { clock_on = 1; clock_from = frame - 1; host_present_clock_reset(); }
-            uint64_t k = frame - clock_from;
-            if (k >= 2) {
-                double t0 = (double)(k - 1) * T_US, t1 = (double)k * T_US, ts[64];
-                int nb = enh_between_times(t0, t1, g_opt.high_fps, ts, 64);
-                for (int j = 0; j < nb; j++)
-                    if (hf_interpolate(k, (ts[j] - t0) / T_US, between.data(), 512, w, h))
-                        host_present_at(between.data(), 512, w, h, ts[j]);
-            }
-            host_present_at(fb, stride, w, h, (double)k * T_US);
-        } else {
-            if (clock_on) { clock_on = 0; host_present_clock_reset(); }
-            host_present(fb, stride, w, h);
-        }
-        hf_frame_done();
-    };
     for (;;) {
         uint16_t pads[2];
         host_input(pads);   /* the pads are read when the 60 Hz build reads them: right after the last frame */
         if (play_script) pads[0] = frame_pad(0), pads[1] = frame_pad(1);
+        host_level_skip(&pads[0]);   /* testing only (BR_LEVEL_SKIP, host_sdl.cpp): after a script, so tests drive it too */
         uint16_t q1 = s_types[0] == 1 ? pads[0] : (uint16_t)(pads[0] & 0xFFu);
         uint16_t q2 = s_types[1] == 1 ? pads[1] : (uint16_t)(pads[1] & 0xFFu);
         if (s_replay) {   /* a rewind step: the frame's own pads again (the keys were still read) */
@@ -1087,7 +1326,7 @@ static int play(void)
         int stride, w, h;
         const uint32_t *fb = nm_framebuffer(&stride, &w, &h);
         capture_frame(fb, stride, w, h);   /* BR_CAPTURE (capture.cpp) */
-        show(fb, stride, w, h);
+        show(frame, fb, stride, w, h);
         if (play_script && ns_should_exit()) {
             fprintf(stderr, "[input_script] exiting per script directive (code=%d)\n", ns_exit_code());
             exit(ns_exit_code());
@@ -1098,7 +1337,7 @@ static int play(void)
             host_audio_silence();
             ++frame;
             fb = nm_framebuffer(&stride, &w, &h);
-            show(fb, stride, w, h);
+            show(frame, fb, stride, w, h);
         }
     }
 }

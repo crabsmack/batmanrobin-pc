@@ -281,13 +281,14 @@ static void draw_pieces(const GVDP *v, const GVDPSpriteLayer *layer)
     }
 }
 
-/* the margin pieces, then the stage 1 street's folded plane B (widescreen.cpp ws_street_line: behind
-   every sprite, so after them) */
+/* the margin pieces, then the stage 1 street's folded plane B and the raster scenes' rows (widescreen.cpp
+   ws_street_line, ws_raster_line: behind every sprite, so after them) */
 static void draw_line(void *user, const GVDP *v, const GVDPSpriteLayer *layer)
 {
     (void)user;
     draw_pieces(v, layer);
     ws_street_line(v, layer);
+    ws_raster_line(v, layer);
 }
 
 /* ---- branch snapshots, power-on ------------------------------------------------------------ */

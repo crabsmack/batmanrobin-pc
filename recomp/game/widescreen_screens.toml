@@ -12,19 +12,19 @@
 "section-1301" = { mode = "wide", why = "stage 1 warehouse: the streamed block map (130 blocks)" }
 "section-1400" = { mode = "wide", why = "stage 1 parade truck: the streamed block map (294 blocks)" }
 "section-2100" = { mode = "wide", why = "stage 2 lift: the shaft map is 19 blocks (304 px), centred with bars past its ends (R16); column V-scroll widened (R12)" }
-"section-2200" = { mode = "wide", why = "stage 2 flight: whole-drawn parallax planes 1024 px wide" }
+"section-2200" = { mode = "wide", why = "stage 2 flight: whole-drawn parallax planes; the perspective ceiling and floor rows continued past their art (R38, found by R39's check)" }
 "section-2300" = { mode = "wide", why = "stage 2 flight: the streamed block map (228 blocks) under parallax bands" }
 "section-2400" = { mode = "wide", why = "stage 2 airship: the streamed block map (275 blocks)" }
 "section-2401" = { mode = "wide", why = "stage 2 airship boss: whole-drawn planes, the picture goes on past 320 px" }
 "section-3100" = { mode = "wide", why = "stage 3 backlot: the streamed block map (416 blocks)" }
 "section-3101" = { mode = "wide", why = "stage 3 cat head arena: the 320-px stage picture, bars past its ends (R16); the sway's column V-scroll widened (R12)" }
 "section-3200" = { mode = "wide", why = "stage 3 mushroom forest: the streamed block map (281 blocks)" }
-"section-3300" = { mode = "wide", why = "stage 3 spotted room: whole-drawn repeating pattern; column V-scroll widened (R12); the x 0-15 cover at the wide left edge" }
-"section-3400" = { mode = "wide", why = "stage 3 card hall: whole-drawn hall picture, bars where it ends" }
+"section-3300" = { mode = "wide", why = "stage 3 spotted room: whole-drawn spot rows continued past their art (R38); column V-scroll widened (R12); the x 0-15 cover moved off the view" }
+"section-3400" = { mode = "wide", why = "stage 3 card hall: whole-drawn hall picture; the checkerboard floor rows continued past their art (R38)" }
 "section-3401" = { mode = "wide", why = "stage 3 Hatter road: whole-drawn starfield and road" }
 "section-4000" = { mode = "wide", why = "stage 4 hall: whole-drawn planes" }
-"section-4300" = { mode = "wide", why = "stage 4 lab: whole-drawn 1024-px planes" }
-"section-4400" = { mode = "wide", why = "stage 4 tube: whole-drawn repeating tube" }
+"section-4300" = { mode = "wide", why = "stage 4 lab: whole-drawn 1024-px planes; the ceiling and floor rows continued past their art (R38)" }
+"section-4400" = { mode = "wide", why = "stage 4 tube: whole-drawn tube; the rings' and the back tube's rows continued past their art (R38)" }
 "section-4401" = { mode = "wide", why = "stage 4 Freeze fight: the arena picture, bars where it ends" }
 
 # --- plain scenes

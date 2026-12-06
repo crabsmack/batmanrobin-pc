@@ -27,6 +27,9 @@ std::string state_sections_json(void);   /* {"name": bytes, ...} of the last sav
 /* the canonical digest of a snapshot: FNV-1a 64 of every section but the game fiber's stack (host
    addresses and the dead bytes below its frames) */
 uint64_t    state_digest(const Snapshot &snap);
+/* one blob per snapshot (netplay.cpp's ring; in process only) and back (false: not this table's) */
+void        state_serialize(const Snapshot &snap, std::vector<uint8_t> &out);
+bool        state_deserialize(const uint8_t *p, size_t len, Snapshot &snap);
 
 extern "C" {
 #endif

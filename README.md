@@ -83,11 +83,32 @@ while the game runs and are gone when it quits (nothing is written to disk). `se
 `[rewind]`: `seconds = 60` (0-3600; 0 turns rewind off, the quick saves still work), `sound =
 reversed` or `silent`.
 
+**Online play (two players, two computers, no server):** in the launcher's Online tab the host
+presses GET A CODE and sends the code it shows (`BAT-...`) to the other player, who pastes it under
+Join a game; the game starts on both a second later (the host is player 1). The code holds the
+host's addresses: the launcher asks the router to open UDP port 7000 for a while (UPnP or NAT-PMP,
+else it finds the public address by STUN), and adds the PC's own network and VPN addresses (a
+Tailscale address works when the router won't open the port). A direct address and ICE through a
+shared folder are the other two ways; from a command line, `--netplay lan --seat 0 --bind
+0.0.0.0:7000` (the host) and `--netplay lan --seat 1 --bind 0.0.0.0:7001 --peer HOST:7000`. It is
+rollback netplay ([recomp-net](https://github.com/RetroPortingToolKit/recomp-net) and
+[rbengine](https://github.com/RetroPortingToolKit/rbengine)): each press reaches the other game
+within 5 frames, a late one is predicted and corrected, and both games compare a digest of the
+game's state as they go. The host's game options (`weapon_level`, `lives`, `start_stage`,
+`16:9-gameplay`) apply to both; picture and sound options stay each player's own. Quick saves and
+rewind are off online. Both players need the same version (the launcher says so before a game
+starts). Checked by real game processes against each other on one machine, over a simulated
+connection of up to 120 ms each way with 10% loss, and between a Windows and a Linux build: the
+same game at every frame.
+
 **If the game stops:** the port runs only code that has been translated to C, and stops with a
 message if the game ever reaches code that has not been (or on any other crash). It then saves a
 folder in `crash-reports/` beside the executable: `report.txt` says what happened, and
 `inputs.input` holds every button press of the session from power-on, so the exact moment can be
-replayed (`report.txt` has the command). Please attach that folder to an issue.
+replayed (`report.txt` has the command). Please attach that folder to an issue. A game started with a
+double-click (not from a terminal) writes its log to `batmanrobin.log` beside the program, the run
+before's kept as `batmanrobin.prev.log` (`BR_LOG=FILE` sends it anywhere): attach that too, from both
+computers after an online game. It can hold paths on your PC and network addresses.
 
 ## Options
 

@@ -43,6 +43,13 @@ bool options_high_fps_auto(void);           /* high_fps is auto: a display chang
 int options_auto_hz(void);                  /* what auto means here: the rate (0 = off) ... */
 int options_auto_wide(void);                /* ... and 1 = 16:9 (the launcher says so) */
 int options_set_now(const char *name, const char *value);   /* an input script's OPTION line */
+/* online play (phase 7 R3; netplay.cpp): the host's game options as text ("lives=0,weapon_level=0,
+   start_stage=0,gameplay=0"), taken by every seat (false: not such a text); options_online marks the
+   session online (F10 then never reaches 16:9-gameplay, or is refused when the host's is sealed) */
+std::string options_game_text(void);
+bool options_adopt_game(const std::string &t);
+void options_online(int gameplay);
+int options_is_online(void);
 /* The window's own options (R32, R34): presentation only, read by host_sdl.cpp and shader.cpp, never
    by the game (no NativeOptions field, no trace sees them) */
 enum { SCALE_SHARP_BILINEAR, SCALE_INTEGER, SCALE_NEAREST };   /* scaling's values, in the table's order */

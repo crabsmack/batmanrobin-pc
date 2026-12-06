@@ -260,7 +260,15 @@ static void walk_kept(Walk &w, const SprHostNode *k)
 
 /* the merged walk: the listed entries (as the original walks them), the kept nodes and (with
    widescreen) the culled draws, the culled ones after the kept ones of their place */
-static void walk_list(Walk &w)
+/* a link the uncapped walk may follow: a node base in the list's area (the sentinels at $9DE0 up to
+   the key-node pool's top). The original walk follows only the entries' links and never reads the
+   key chain, so a list whose links leave the area (a corrupted key chain, seen in a scripted
+   Two-Face fight with pokes, 2026-11-30) still draws on the cartridge: here the frame keeps the
+   original's table instead of stopping (native_table). */
+static bool list_link_ok(uint16_t h) { return h >= SORT_HEAD && h < SPR_NODE_POOL_TOP; }
+
+/* false: a link outside the list's area (nothing of the uncapped walk is used for the frame) */
+static bool walk_list(Walk &w)
 {
     const SprHostNode *kept, *culled;
     unsigned nkept = spr_host_nodes(&kept);
@@ -287,8 +295,8 @@ static void walk_list(Walk &w)
     uint16_t key_base[SPR_NODES + 2], key_val[SPR_NODES + 2];
     unsigned nkeys = 0;
     for (uint16_t k = spr_node(SORT_HEAD)->next;; k = spr_node(k)->next) {
-        if (nkeys == SPR_NODES + 2)
-            dk::fatal("Spr_BuildSAT (native): the key-node chain does not reach the tail");
+        if (nkeys == SPR_NODES + 2 || !list_link_ok(k))
+            return false;                             /* the key chain leaves the list */
         key_base[nkeys] = k;
         key_val[nkeys++] = spr_node(k)->key;
         if (k == SORT_TAIL)
@@ -304,8 +312,8 @@ static void walk_list(Walk &w)
     /* the sorted list from the head's link, as the original walks it */
     unsigned si = 0;
     for (uint16_t base = g_SprSortFirst, steps = 0;; steps++) {
-        if (steps > 2 * SPR_NODES + 4)
-            dk::fatal("Spr_BuildSAT (native): the sorted list does not end");
+        if (steps > 2 * SPR_NODES + 4 || !list_link_ok(base))
+            return false;                             /* the sorted list does not end inside the list */
         for (unsigned k = 0; k < nkeys; k++)
             if (key_base[k] == base) {                /* a key node: the kept ones above its key first */
                 while (si < ns && sorted[si]->key > key_val[k]) {
@@ -324,6 +332,7 @@ static void walk_list(Walk &w)
         walk_kept(w, sorted[si]);
     for (unsigned i = 0; i < nb; i++)
         walk_kept(w, back[i]);
+    return true;
 }
 
 /* the distinct nodes with a piece at index >= from */
@@ -352,9 +361,17 @@ static void native_table(uint16_t start, uint16_t sat)
     s_ws_on = ws_draw_on() != 0;                      /* R11: the margin pieces of this table */
     if (s_ws_on)
         ws_draw_begin();
-    walk_list(w);
+    bool readable = walk_list(w);
     if (s_ws_on)
         ws_draw_walk_end();
+    if (!readable) {   /* the original's table stands (list_link_ok); nothing on the host this frame */
+        static unsigned long long unreadable;
+        if (unreadable++ < 3)
+            fprintf(stderr, "[native] Spr_BuildSAT: the display list's links leave its area; the frame "
+                            "keeps the original's sprite table\n");
+        spr_host_table_built(nullptr, 0, 0);
+        return;
+    }
     unsigned first = (uint8_t)start, done = (uint8_t)g_SprCountLo;
     unsigned slots = (int8_t)(uint8_t)start < SPR_MAX_SPRITES ? done - first : 0;   /* the list's entries */
     bool capped = done >= SPR_MAX_SPRITES;

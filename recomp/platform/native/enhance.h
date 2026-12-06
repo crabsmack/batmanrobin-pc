@@ -71,6 +71,10 @@ typedef struct EnhWs {
     uint64_t sprites_lost;   /* sprite entries in the wide view outside the VDP's 9-bit x */
     uint64_t hud_misplaced;   /* gameplay frames with a HUD sprite not pinned to its screen edge */
     uint64_t bars_unneeded;   /* gameplay frames with a bar where the map shows 400 px or more (R16) */
+    uint64_t game_cells_off_map;   /* game-drawn margin cells (its slack block) not checked: the game draws no map
+                                      on that row (check_plane, the beam ship $2401) */
+    uint64_t barred_frames;   /* wide gameplay frames whose margins are bars end to end, both sides: nothing
+                                 to check there (the lift $2100 in 16:9: 304 px from x 16, bars 56 | 40) */
     uint64_t edge_clamped_columns;   /* margin V-scroll columns left at the edge column's value (R12) */
     uint64_t centre_mismatch; /* diagnostics of the widescreen code's own (the kit compares fb_centre) */
     uint64_t hud_frames[6];   /* wide gameplay frames each HUD item was checked on (widescreen.cpp hud_side:
@@ -89,6 +93,13 @@ typedef struct EnhWs {
     uint64_t street_folded;           /* of them, where the model shows the facade one segment on or back */
     uint64_t street_sprite_pixels;    /* margin pixels left out: a sprite drew there (or an operator's box) */
     uint64_t street_errors;
+    /* the margins of the scenes drawn whole against the pictures' art (widescreen.cpp check_raster,
+       R38/R39 2026-12-03; ws JSON `raster`; its cut lines and errors are terrain errors too): */
+    uint64_t raster_frames;           /* wide gameplay frames of a scene drawn whole, checked */
+    uint64_t raster_lines_cut;        /* lines whose margin shows past a row's art that covers its 4:3 view */
+    uint64_t raster_continued;        /* margin pixels the view continued past the art (compared) */
+    uint64_t raster_sprite_pixels;    /* of the continued, left out: a sprite drew there */
+    uint64_t raster_errors;           /* continued pixels the frame shows other than the model's */
     /* the street's building fire on plane A (widescreen.cpp fire_now / check_fire, ws-balloon
        2026-10-31; ws JSON `street.fire`; its errors are terrain errors too): */
     uint64_t fire_frames;             /* wide gameplay frames of $1100 with the fire (state 1 or $FF) */

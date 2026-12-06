@@ -3742,6 +3742,161 @@ through all of those items autonomously until complete"; docs/progress/xmen2-har
   widescreen else 320 x 224, narrower pictures centred) and `BR_WAV=PREFIX` with `--audio-hash`
   (sound2.cpp: PREFIX.mix/.music/.sfx.wav, the music and effects machines apart with
   music_voices on).
+- **TAS footage past the street: the timed run's state imported** (2026-12-02, for the release
+  video; the user: "can we get TAS footage of other levels?"). The stepped TAS desyncs in the street
+  (above), and starting a section with `start_stage` and then playing the TAS's inputs from where it
+  enters it desyncs within seconds (enemies come differently: the lift's first dock held Batman 40 s).
+  `BR_SYNC_STATE_IN=N,path` (machine.cpp `sync_state_import`, off unless set) puts a timed run's game
+  state into the native run at its sync point N, as the engine's `GENESIS_SYNC_STATE_IN` does for a
+  stepped one: the file is the engine's `GENESIS_SYNC_STATE_OUT` (XSS1: M68KState, work RAM, the VDP up
+  to its host hooks, the H-int latch), taken from the timed recomp runner on the TAS at the segment's
+  first gameplay sync (scene $9D72 in traces/tas/sync.csv). Work RAM goes in unit by unit as the arena
+  holds it (the store tags kept), the VDP whole, the registers into the flow runtime's record
+  (dk_native_set_regs: A7 with the stack it points into). The flow runtime's **return tokens** ($F00001 +
+  2 x depth, flow.cpp) in this run's stack are kept: the timed run has the real return address in
+  those slots, and the parked C frames wait for their tokens (without them: "no C for code address
+  $032FE0 (C function $032F14)", Stage2_RunLift's continuation after Frame_End). The fiber, the Z80
+  and the sound machines stay this run's. It holds because a level-select start parks in the same scene
+  loop at the same depth (A7 $FFFFFFF4 in both at the lift) at runner frame 400.
+  Measured (40 s per section from the import, sync rows against traces/tas/sync.csv): work RAM equal
+  throughout in 1-parade, 3-mushrooms, 3-spotted-room, 4-lab, 4-tube; equal for 14-24 s in 1-gem-expo,
+  2-lift, 3-backlot, 1.5 s in 3-card-hall; different from the first row in 1-street, 1-warehouse,
+  2-flight, 3-cat-head, 3-hatter, 4-hall, though their pictures play as the TAS does (the cat head
+  beaten, the Hatter's floor tilting). VRAM and VSRAM rows differ from the first (the frame-synchronous
+  machine draws the raster scenes' writes at other times than the timed one; not looked into).
+  `BR_SYNC_STACK_LOG=A,B` prints the stack's top 16 bytes at sync points A..B (pairing the two runs).
+  The video's tools are in the user's release-video folder (timed_states.py, tas_section.py --state,
+  sync_follow.py, tas_all.py).
+- **For testing: `tools/tas_sections.py`** (the user, 2026-12-02: "save that TAS stage capability for real
+  testing, not just for the video"). `states` captures the timed TAS state at each of the 16 gameplay
+  segments' first sync (cached in artifacts/tas-sections/states/<recomp runner + input hash>/, ~3 min);
+  `run [SECTION ...] --options ... [--capture]` plays each section from it on the native runner (40 s
+  default) and reports: the A7 pairing (FFFFFFF4 = FFFFFFF4 in all 16), how long work RAM stays the
+  TAS's, the runner's [dkit] enhance widescreen counters, and with --capture a heuristic margin check
+  (black runs from the screen edge, row by row: noisy, black is ordinary scenery here; the pictures are
+  the evidence). Every section reaches stages the stepped corpus never does.
+- **Found with it: 16:9 margins broken in the raster scenes** (2026-12-02; the user saw lab, tube and
+  spotted room in the video preview; the card hall too). The spotted room: a black band down the left
+  margin on every line and a black staircase along the right where the per-line-scrolled floor lines
+  end; the tube: the same staircase on the right and at the bottom left; the lab: black blocks at the
+  top-left beside the HUD and the bottom-left; the card hall: the floor's left margin black and the
+  right cut along a diagonal. E3's counters are 0 in all of them (terrain_errors checks the streamed
+  plane against the block map; these floors are not map-streamed but per-line scrolled planes the game
+  draws 320 px wide), so E3 never saw them, and its corpus never reaches stage 3-4 anyway. Open:
+  R38 (redraw each perspective).
+- **R38: what the four scenes draw** (2026-12-02; tools/ws_planes.py, ws_rows.py, ws_period.py on
+  `tas_sections.py run ... --capture --env BR_WS_SHOT={out} --env BR_WS_SHOT_VRAM=1` shots at frame
+  ~1,000 of each section). All four: 128x32-cell planes (A $C000, B $E000), per-line H-scroll (r11 mode
+  3), and a picture drawn only as wide as 4:3 needs after that scroll:
+  - spotted room ($3300): plane A only (B empty), column V-scroll (r11 bit 2). Rows 0-12 and 19-31 a
+    unique ~50-cell (400 px) perspective picture (tiles $2CB0-$2DCB, the bottom half the top's tiles
+    V-flipped, palettes 1/3), the stair rows 8-12/19-23 starting 8-24 px in; rows 13-18 the dark spot
+    band, 57 cells, repeating every 4 cells (32 px). H-scroll -46..-69 per line: the 4:3 view reads
+    plane x 46-389, the 16:9 view 6-429, past the picture on the right and before the stair rows on the
+    left. 82 of 256 pixel rows repeat exactly (the band's, and a few floor rows): the perspective's
+    spacing is not exact in the drawn art.
+  - tube ($4400): A the front rings ~336 px, B the back tube ~296 px; H-scroll A -17..-24, B -9..-16; 31
+    of 224 rows repeat exactly.
+  - lab ($4300): A the ceiling (~608 px) and floor (~155-540 px) of a 1,024-px plane, B the machinery
+    repeating across all 1,024 px (fine); H-scroll A -335..-371, B -1067..-1070 / -3081 by band; 81 of
+    232 rows repeat.
+  - card hall ($3400): B the portraits and the arches repeat across 1,024 px (fine); A the card
+    symbols repeat, but the checkerboard floor is a ~480-px trapezoid; H-scroll A -42..-71 on the floor
+    lines; 62 of 184 rows repeat.
+  The margins therefore need picture the game never drew. The user chose a per-scene redraw from each
+  scene's geometry (P6 R38, "How").
+- **R38 plan** (2026-12-02). The mechanism: the engine's VDP has no per-pixel hook for plane content (its
+  wide-view hooks are the canvas, the bars and the margin columns' V-scroll), so a scene's redrawn
+  strip goes in through widescreen.cpp's VRAM journal (pw16: written for the frame, put back at its
+  end, the game's own writes inside the window kept): the generated pixels as patterns in tile slots no
+  shown cell, sprite or table uses this frame, and name-table entries pointing at them in the plane's
+  undrawn cells (or over the edge tiles' transparent pixels, the trapezoids' diagonal edges). The game's
+  RAM and VRAM after the frame stay the 4:3 run's (E3's presentation check). Per scene, its geometry:
+  - card hall floor (A rows 13-22, px 104-183): a checkerboard at one depth per pixel row, its square
+    edges evenly spaced along the row: fit each row's edge positions and square width from the drawn
+    run, extend the squares in the row's own two colours past the drawn trapezoid on both sides.
+  - spotted room (A rows 0-12, 19-31; the band 13-18 repeats every 32 px and needs only copying): an
+    ellipse grid at one depth per row, spots evenly spaced along the row: fit the spacing and phase per
+    row, continue the row's spot shape from its drawn spots.
+  - tube (A front rings, B back tube): rings at depths, each an ellipse about the screen centre:
+    continue each ring's arc into the margins from its drawn part (its centre and radii fitted).
+  - lab (A ceiling and floor): per row as the card hall, its floor a perspective grid.
+  Each scene gets its negative control (the runner before: the margin check fails there) and the
+  tas_sections margin check per R39.
+- **R38 done: the rows continued** (2026-12-03; widescreen.cpp "the raster scenes' rows continued",
+  tools/ws_raster_mock.py its Python reference with pictures). Two things changed from the plan:
+  - the mechanism: not tile slots but the host sprite layer's line hook the street's fold already
+    uses (ws_draw draw_line -> ws_raster_line): each margin pixel no sprite drew gets the composite of
+    the continued plane, the other plane and the backdrop, as the VDP would draw them; the game's VRAM is
+    never written, and there is no slot to find;
+  - the geometry is one rule for all four, not one model a scene: every plane is static over the TAS
+    sections (tools/ws_raster_motion.py: 0 rows changed in 40 shots of each; the motion is the per-line
+    H-scroll alone, the tube's rings included), and each plane pixel row is the scene at one depth,
+    repeating along x with that depth's real period. Fitted per row from the art's own pixels (each 4-px
+    window's colours sorted, so the 2- and 4-px dithers anchored to the plane's x drop out; the share of
+    unequal colours at each shift; the smallest period scoring within reach of the best, refined to 1/50
+    px), the periods come out as the perspective has them: the card hall's floor 49 px (two squares) at
+    its back row to 96 at its front, rising ~0.61 px a row; the tube's rings 81.5-96 px; the spotted room's
+    spots and the lab's floor likewise. A pixel past the art is the weighted vote of the art's pixels at
+    the multiples of 4 nearest k P (the dither's phase kept). Palette-blind (CRAM indices), so a fit
+    depends on VRAM alone and is kept by the row's content: 80-436 fits a section in 40 s.
+  - the 4:3 view's own rule decides which rows: a row whose art covers the line's 4:3 view and stops
+    inside the wide view (a row the 4:3 view shows past its art is the game's picture). The spotted
+    room's picture starts under the game's x 0-15 cover (Spr_MaskLeftColumn) at its left end, so with
+    the cover the 4:3 view counts from x 16; the cover itself, moved to the wide left edge since R12, was
+    the 16-px black band the user saw there: in the continued scenes it goes past the wide edge (hud_move)
+    and the view draws x 0-15 too (the centre check already skips them).
+  - content_bars counts the continued pixels as drawn (pixel_drawn), so the spotted room's left bar goes.
+  Measured on the TAS sections (tools/tas_sections.py run --capture, 40 s each, 16:9 and 16:9-gameplay):
+  0 lines cut, 0 errors, 3.4-19.6 M pixels continued a section; the picture check's black-run frames
+  fell from L1274/R1094 to L6/R6 (tube) and L3/R751 to L3/R3 (lab); the rest of its counts are scenery
+  (the spotted room's black spots, the card hall's chair silhouettes). E11 (tools/tas_sections.py check,
+  2026-12-03): PASS, 16 sections, 37,402 / 36,930 gameplay frames in 16:9 / 16:9-gameplay, 46.3 M / 48.5 M
+  pixels continued, game_crc32 and fb_centre equal to the 4:3 runs. Its control BR_WS_PLANT_RASTER=1
+  (nothing continued: the runner before) fails in exactly the five continued sections and no other:
+  177,526 (flight), 307,143 (spotted room), 206,283 / 259,440 (card hall), 238,023 / 175,828 (lab),
+  514,180 (tube) lines cut in 40 s, 16:9 / 16:9-gameplay.
+- **R39's margin check** (2026-12-03, widescreen.cpp check_raster; phase 6 E11): on every wide gameplay
+  frame of a scene drawn whole, a margin pixel past the art of a row that covers its line's 4:3 view
+  counts its line cut unless the view continued it, the other plane covers it (opaque, in front), or the
+  row's art or the other plane's behind it is drawn exactly for the 4:3 view (its art's cells x 0-319: a
+  picture made for the 320-px screen, whose end R16's bars are for). Run over all 16 sections it found
+  one scene beyond the user's four: the flight ($2200: its perspective ceiling and floor end in a
+  staircase at the right, 177,526 lines in 40 s), continued since (3.4 M pixels, 0 cut). Without the
+  exemptions it flagged two scenes that show no cut: the Freeze arena (every line: its back plane B is
+  the 320-px arena picture, black past it as bars would be) and the Hatter (the starfield on plane B is
+  a 320-px picture, its space transparent, so its rows' opaque ends wander a pixel or two while its
+  cells end at x 320; the road on plane A is a triangle whose own right edge reaches the 4:3 edge on the
+  bottom lines as the road tilts, over the starfield's end).
+- **R40: the whole TAS, from states along it** (2026-12-03; tools/tas_sections.py, P6 E11). Any sync of
+  a gameplay segment pairs with a level-select start (the same scene loop; A7 equal in every chunk), so
+  E11 plays 57 chunks of 2,400 syncs (a tail under 600 joins the one before) where it played the 16
+  segment starts: all 124,463 gameplay syncs instead of 36,000. The states (the timed recomp to each
+  chunk's sync *frame*, from traces/tas/sync.csv: by the flight the TAS is ~340 frames ahead of the
+  sync count) took 23.7 min on 8 slots, cached by the recomp runner's build inputs. The first run's
+  finds, each settled on its chunk with `check SECTION`:
+  - the lift's arena ($2100 at the top, TAS f32065): check_plane's view skip was `x == 0`, and the
+    lift's left bar (56 px over the x 0-15 cover, m = 40) starts the loop at x 16: the view's own
+    cells were checked, against a plane B that shows plane A's table below the arena's split
+    (13,889 false errors in one chunk). Skipped by range now (check_raster's `x == cover` too). The
+    lift in 16:9 is bars across its whole margin (304 px from x 16): 0 cells to check, counted as
+    `barred_frames` (5 of its 6 chunks).
+  - the beam ship ($2401, from f77184): plane A goes on scrolling up (ly 73 -> 45 in 16 frames) with no
+    new rows drawn: $05FC where the map says $0360, in the 4:3 view as in the margins (27,016 / 2,456
+    cells). Game-drawn margin cells are held to the map only on rows where the game's own 22 blocks
+    are the map (`game_cells_off_map`).
+  - the mushroom forest's boss ($3200, chunks 97166 and 99566): the view at the map's right end
+    (shift 39) moved a sprite parked at x 39 to x 0, which masks the rest of its lines: a thug in the
+    centre lost lines on 8 frames (fb_centre). sprite_move now never lands a moved sprite on x 0.
+  - 144 Hz over the whole route: sprites matched 96.3%; render p99 up to 23 ms in the tube
+    (4-tube@122007) on the first run and 15.2 ms in Freeze's arena (4-freeze@128076) in the record,
+    measured while FFCC's runs used ~20 of 32 CPUs (reported, not failed). One runner at a time, with
+    ~8 CPUs of other work still busy: Freeze 10.9 ms, the tube's three chunks 6.9-7.2 ms (the street's
+    E4 measure: 1.7-2.8 ms). **Open: a quiet-machine run** of `run 4-freeze 4-tube --whole --options
+    high_fps=144,widescreen=16:9 --render --jobs 1` decides whether the late scenes miss 144 Hz's
+    6.9 ms on this machine (then: profile Freeze's arena) or the load did it.
+  `run --at SYNC` / `--tas-frame F` starts a run anywhere (gem expo sync 7000: state made on demand,
+  A7 equal, RAM the TAS's for 21 syncs).
 - **Release habits**: docs/RELEASING.md (the recipe from a fresh detached worktree, the notes'
   shape, the asset round trip); `tools/traffic_archive.py OWNER/REPO` (views, clones, referrers,
   paths, stars, downloads into artifacts/traffic/, merged daily: GitHub keeps 14 days); the
@@ -4613,3 +4768,61 @@ What was tried, so the next session doesn't repeat it.
   bridge's return address can never match. Every other file of $04A64C-$200000 is C (the driver
   bodies, Snd_Init's `bra` into the generated Snd_ResetFade). Needs the verify mask to treat an
   A7 that wrapped to 0 as $10000 (kit), then the one-line C.
+
+## Level skip on one input, for playtests (2026-12-02)
+
+The user: "make the level skip code on an unused controller input for testing", Back/Select, "testing
+only". With `BR_LEVEL_SKIP=1` (tools/playtest.py sets it; `--no-skip` turns it off; unset in normal runs
+and releases), a controller's Back/Select or F3 types the game's own cheat into player 1's pad: Start
+(pause), then B A Down B A Down Left Up C, each held 2 frames with 8 between (the level-skip scenario's
+timing), and the game skips the section and unpauses itself. host_sdl.cpp `level_skip_*` /
+`host_level_skip`, called in runner.cpp's played loop after an input script's pads (so BR_PLAY_SCRIPT
+tests drive it), before the crash log and recorded inputs read the pads: a session replays its skips. It
+waits while a rewind is held; an input already bound on the Controls page keeps its binding. Free on a
+controller by default: RT, RB, LB, Y, Back, L3, R3, the right stick (LT is Rewind).
+Checked: the level-skip scenario's opening scripted into section 1, F3 at frame 1,400: the code typed,
+the Gem Expo at frame 2,100 where the control is still on the street; F3 with BR_LEVEL_SKIP unset: the
+same pictures as the control. Pad selftest 19/19, rewind selftest 0 of 400 failed.
+
+## Phase 7: online play (online-play, 2026-12-05)
+
+The user, 2026-12-05: "yes, we absolutely want that. implement it autonomously until complete", after
+being told the launcher has no online play. docs/phases/P7-online.md (a draft, its approval queued):
+X-Men 2's approved phase 7 cut to two players.
+
+- **What was already here.** state.cpp's savestates (phase 6 R33) serve the rollback ring as they are,
+  with state_serialize/deserialize (each section's length first: the sound section's size varies).
+  enh_game_crc (`--game-rows`) is already compiler-free and leaves the picture's state out, so the
+  netplay digest is it plus the Z80 RAM's CRC: no canonical field list was needed, unlike X-Men 2.
+- **The session machine is the played machine** (`nm_set_play(1)`): a played frame can end at an extra
+  V-int of a sync interval (each is a host frame with its own pads and Z80 frame), where a
+  `--benchmark --input-script` run reads VPAD lines and runs one Z80 frame per runner frame. `--session`
+  runs the played machine headless; a tick is a host frame. Nothing reads the wall clock (the
+  frame-synchronous machine's H/V counter reads 0), so no seed is sealed.
+- **The digest** (main_np_digest): game_crc32 << 32 | crc32(Z80 RAM). On `street`, equal with three sets
+  of seat-own options and with no picture drawn; different with lives=inf (from tick 0),
+  16:9-gameplay (tick 918), weapon_level=3.
+- **The snapshot's 15 ms was the music machine's synthesis buffer** growing in headless seats: a
+  played seat's host_audio drains it (snd_mix) every frame, a headless seat only emptied the engine's
+  event queue, so the "sound" section grew to 850 KB by tick 1,800 (12 KB at tick 0). Headless seats
+  now drain as played ones do (host_audio_quiet): 0.2 ms a save, late frames 24 -> 0 on a clean link.
+- **No input reaches the game before tick D (5)**: sampled at tick t, a pad plays at t+D. The stage
+  inputs' player 2 moved from frame 0, so g_Pad2 ($F628) differed from the offline run at syncs 2-6 and
+  converged; the inputs now keep both pads neutral for 60 frames.
+- **Measured (Windows, loopback, the link simulator):** street clean/mid/bad and stage2-4 mid, 4,800-5,400
+  ticks each: 0 desyncs, the host's sync rows equal the offline rows. bad: 113-114 rollbacks a seat,
+  deepest 15 ticks, replay ~1.35 ms a tick; mid: 0-1 rollbacks, late frames <= 12 of 4,800 (0.25%).
+  The host's lives=inf,weapon_level=3 with seat 1's own 144 Hz, 16:9, unlimited sprites, one music
+  machine: 0 desyncs, seat 1's effective options the host's game ones and its own picture ones.
+- **The launcher** (launcher.cpp's Online tab, room.cpp, joincode.cpp from X-Men 2): GET A CODE gives
+  `BAT-48AD-3K3Z-...` (Crockford base32 of the host's addresses, a CRC); a joiner's room is told the
+  host's netplay version first ("another version" said before any game starts). `tools/netplay.py
+  launch`: two launchers on loopback, their dry-run plans (seat 0 on its port, seat 1 dialing the
+  code's address), the session from those plans 0 desyncs, a typo refused.
+- **Played seats** (`tools/netplay.py played`): windows on SDL's dummy driver connect, seal, run; when
+  one's process ends, the other says "the other player left" and exits 0. A hold over 250 ms shows a
+  waiting screen and keeps the window answering; the first wait (for the other player) has no limit
+  (X-Men 2's ruling: "why are we killing the online play if nobody connects in 60 seconds?").
+- **Known, not fixed:** a rollback's load drops the high_fps interpolator's previous frame
+  (machine_after_load's hf_invalidate), so the first live frame after one has no frames in between.
+  Rare under `mid` (0-1 rollbacks a session); under `bad` one plain frame per rollback.

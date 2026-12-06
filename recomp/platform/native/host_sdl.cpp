@@ -34,6 +34,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <time.h>
 
 extern "C" {
 #include "audio.h"
@@ -60,6 +61,7 @@ extern "C" {
 #include <commdlg.h>
 #else
 #include <sys/wait.h>
+#include <sys/stat.h>
 #endif
 
 #define BR_TITLE "The Adventures of Batman and Robin"
@@ -72,12 +74,52 @@ extern "C" {
    the window closes, and what a player must know comes in message boxes. Output a parent redirected
    (pipes, files) is unaffected; a process started with no console window (CREATE_NO_WINDOW, the
    harness's background runs) has none to close. */
-void host_detach_lone_console(void)
+/* Returns 1 when the log then has nowhere to go (the console it wrote to let go, or no stderr at all; on
+   Linux, stderr closed or /dev/null, as a start from a file manager): the runner then writes it to
+   batmanrobin.log (host_log_to_file). From X-Men 2's port (host_sdl.cpp, its xmen2.log; the kit's
+   playbook/porting.md "A log a player can send"): online play between two homes needs a log a player
+   can send. */
+int host_detach_lone_console(void)
 {
 #ifdef _WIN32
+    /* stderr redirected by the parent (a pipe, a file) still goes there: only a log that was the
+       console's, or no handle at all, has nowhere to go */
+    HANDLE h = GetStdHandle(STD_ERROR_HANDLE);
+    int none = !h || h == INVALID_HANDLE_VALUE, console = !none && GetFileType(h) == FILE_TYPE_CHAR;
     DWORD pids[2];
-    if (GetConsoleWindow() && GetConsoleProcessList(pids, 2) == 1) FreeConsole();
+    if (GetConsoleWindow() && GetConsoleProcessList(pids, 2) == 1) {
+        FreeConsole();
+        return console || none;
+    }
+    return none || (console && !GetConsoleWindow());   /* a launcher's hidden console (CREATE_NO_WINDOW) */
+#else
+    struct stat a, n;
+    if (fstat(2, &a) != 0) return 1;
+    return S_ISCHR(a.st_mode) && stat("/dev/null", &n) == 0 && a.st_rdev == n.st_rdev;
 #endif
+}
+
+/* The log to a file beside the program: path, the run before's renamed NAME.prev.EXT (a crash's log
+   survives the next start). stderr unbuffered, so a crash's last lines are in the file. */
+int host_log_to_file(const char *path_c)
+{
+    const std::string path = path_c;
+    std::string prev = path;
+    size_t dot = prev.find_last_of('.'), sep = prev.find_last_of("/\\");
+    if (dot != std::string::npos && (sep == std::string::npos || dot > sep)) prev.insert(dot, ".prev");
+    else prev += ".prev";
+    remove(prev.c_str());
+    rename(path.c_str(), prev.c_str());
+    if (!freopen(path.c_str(), "w", stderr)) return 0;
+    setvbuf(stderr, nullptr, _IONBF, 0);
+    char started[32] = "?";
+    time_t tt = time(nullptr);
+    if (struct tm *g = gmtime(&tt)) strftime(started, sizeof started, "%Y-%m-%d %H:%M:%S", g);
+    size_t s = path.find_last_of("/\\");
+    fprintf(stderr, "[log] %s (the run before's: %s); started %s UTC\n",
+            path.substr(s == std::string::npos ? 0 : s + 1).c_str(),
+            prev.substr(s == std::string::npos ? 0 : s + 1).c_str(), started);
+    return 1;
 }
 
 static int s_print_messages;
@@ -313,14 +355,79 @@ static void hotkey_test(void)
         if (at != polls || *e != ':') continue;
         if (!strncmp(e + 1, "F10", 3)) options_toggle_widescreen();
         else if (!strncmp(e + 1, "F9", 2)) options_toggle_high_fps();
-        else if (!strncmp(e + 1, "F4", 2) || !strncmp(e + 1, "F8", 2)) {
+        else if (!strncmp(e + 1, "F4", 2) || !strncmp(e + 1, "F8", 2) || !strncmp(e + 1, "F3", 2)) {
             /* the window's keys go through the event queue, as a press does (host_input's handler) */
             SDL_Event ev = {};
             ev.type = SDL_KEYDOWN;
-            ev.key.keysym.scancode = e[2] == '4' ? SDL_SCANCODE_F4 : SDL_SCANCODE_F8;
+            ev.key.keysym.scancode = e[2] == '4' ? SDL_SCANCODE_F4 : e[2] == '3' ? SDL_SCANCODE_F3 : SDL_SCANCODE_F8;
             SDL_PushEvent(&ev);
         }
     }
+}
+
+/* Testing only: the game's own level-skip code on one input (the user, 2026-12-02: "make the level skip
+   code on an unused controller input for testing", Back/Select, "testing only"). With BR_LEVEL_SKIP=1
+   (tools/playtest.py sets it; unset in normal builds and releases, so no player skips by accident), a
+   controller's Back/Select or F3 types the code into player 1's pad: Start (pause), then
+   B A Down B A Down Left Up C, each held 2 frames with 8 between (emu/corpus/scenarios/level-skip.txt's
+   timing). The game skips the section and ends the pause itself (Pause_Update: Scene_FadeOutExit). It
+   goes through the pads the game reads, so the crash log and recorded inputs replay it exactly. Press it
+   during play, not on a menu; player 1's own input is ignored for the ~1.7 s it takes. An input already
+   bound on the Controls page keeps its binding instead. */
+struct SkipStep { uint16_t bit; int hold, gap; };
+static const SkipStep k_skip[] = {{GPAD_START, 2, 30}, {GPAD_B, 2, 8}, {GPAD_A, 2, 8}, {GPAD_DOWN, 2, 8},
+                                  {GPAD_B, 2, 8}, {GPAD_A, 2, 8}, {GPAD_DOWN, 2, 8}, {GPAD_LEFT, 2, 8},
+                                  {GPAD_UP, 2, 8}, {GPAD_C, 2, 8}};
+static int s_skip_at = -1;   /* the frame within k_skip, -1: idle */
+
+static bool level_skip_on(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *t = getenv("BR_LEVEL_SKIP");
+        on = t && *t && strcmp(t, "0") ? 1 : 0;
+        if (on) fprintf(stderr, "[level_skip] on: a controller's Back/Select or F3 skips the section (testing)\n");
+    }
+    return on == 1;
+}
+
+static bool skip_bound(int scancode, int button)   /* the input is a player's on the Controls page */
+{
+    for (int p = 0; p < CTL_PLAYERS; p++)
+        for (int b = 0; b < CB_COUNT; b++)
+            for (int s = 0; s < CTL_SLOTS; s++) {
+                if (scancode && g_controls[p].key[b][s] == scancode) return true;
+                const PadIn &in = g_controls[p].pad[b][s];
+                if (button >= 0 && in.kind == PadIn::BUTTON && in.code == button) return true;
+            }
+    return false;
+}
+
+static void level_skip_event(const SDL_Event &e)
+{
+    if (!level_skip_on() || s_skip_at >= 0) return;
+    bool key = e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_F3 &&
+               !skip_bound(SDL_SCANCODE_F3, -1);
+    bool pad = e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK &&
+               !skip_bound(0, SDL_CONTROLLER_BUTTON_BACK);
+    if (!key && !pad) return;
+    s_skip_at = 0;
+    host_osd("LEVEL SKIP");
+    fprintf(stderr, "[level_skip] the code typed into player 1's pad\n");
+}
+
+void host_level_skip(uint16_t *pad1)   /* runner.cpp: this frame's press of the code, while it runs */
+{
+    if (s_skip_at < 0 || (rewind_on() && controls_rewind_held())) return;   /* waits while a rewind is held */
+    uint16_t &pad = *pad1;
+    int t = s_skip_at++;
+    for (const SkipStep &k : k_skip) {
+        if (t < k.hold) { pad = k.bit; return; }
+        t -= k.hold;
+        if (t < k.gap) { pad = 0; return; }
+        t -= k.gap;
+    }
+    s_skip_at = -1;   /* done: the player's own pad again from this frame */
 }
 
 /* Esc, the window closed, or a test's last shot: the picture line, then out (the runner's atexit
@@ -374,6 +481,7 @@ void host_input(uint16_t pads[2])
         }
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F8 && !e.key.repeat) shader_toggle();
         if (e.type == SDL_RENDER_DEVICE_RESET) make_renderer();
+        level_skip_event(e);   /* testing only (BR_LEVEL_SKIP) */
         pad_event(e);
     }
     pads[0] = controls_mask(0);
@@ -645,6 +753,16 @@ void host_audio(uint64_t frame, int how)
     if (s_audio) audio_flush((uint32_t)frame, 1, fm, fm_n, psg, psg_n);
 }
 
+/* netplay.cpp: a rollback's replayed frame: the chips have run (the mixer drained, music_voices'
+   machines mixed, so their state goes on as a played frame's), nothing is heard */
+void host_audio_quiet(void)
+{
+    static int16_t fm[8192 * 2], psg[16384];
+    size_t fm_n = 0, psg_n = 0;
+    audio_mixer_drain(895780u, fm, 8192, &fm_n, psg, sizeof psg / sizeof psg[0], &psg_n);
+    if (snd_own_path()) (void)snd_mix(fm, 8192);
+}
+
 /* rewind.cpp: a frame's length of silence (the picture held at the rewind's oldest frame) */
 void host_audio_silence(void)
 {
@@ -846,6 +964,58 @@ void host_present_at(const uint32_t *fb, int stride, int w, int h, double t_us)
         if (left_ms > 2.0) SDL_Delay((Uint32)(left_ms - 1.5));
     }
     draw(fb, stride, w, h);
+}
+
+/* netplay.cpp: the rollback scheduler held a frame for us microseconds (the seat ahead slowed, or
+   waiting for the other seat's input): both present clocks move by the hold, so the frames after it
+   are not hurried to make it up (X-Men 2's host_slip) */
+void host_slip(double us)
+{
+    double ticks = us * (double)SDL_GetPerformanceFrequency() / 1e6;
+    s_next += (uint64_t)ticks;
+    s_at_base += ticks;
+}
+
+/* netplay.cpp: the waiting screen before an online game starts (each line centred, the first in the
+   HUD's yellow), the window's events read meanwhile (Esc or closing it ends the program, F11
+   fullscreen) so it never shows "Not responding". BR_WAIT_QUIT_MS (tests): as if closed after it. */
+void host_wait_screen(const char *const *lines, int n)
+{
+    static uint64_t t0 = SDL_GetTicks64();
+    static const char *quit_ms = getenv("BR_WAIT_QUIT_MS");
+    bool quit = quit_ms && *quit_ms && SDL_GetTicks64() - t0 >= (uint64_t)atoll(quit_ms);
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) {
+        if (e.type == SDL_QUIT || (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE)) quit = true;
+        if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) {
+            Uint32 f = SDL_GetWindowFlags(s_win);
+            SDL_SetWindowFullscreen(s_win, (f & SDL_WINDOW_FULLSCREEN_DESKTOP) ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+        }
+        if (e.type == SDL_RENDER_DEVICE_RESET) make_renderer();
+        pad_event(e);
+    }
+    if (quit) {
+        fprintf(stderr, "[native] closed while waiting for the other player\n");
+        host_quit();
+    }
+    enum { W = 320, H = 224 };
+    static uint32_t fb[W * H];
+    for (uint32_t &p : fb) p = 0xFF000000u;
+    int y0 = (H - n * 14) / 2;
+    for (int l = 0; l < n; l++) {
+        int len = (int)strlen(lines[l]);
+        if (len > W / 8) len = W / 8;
+        int x0 = (W - len * 8) / 2, y = y0 + l * 14;
+        uint32_t ink = l == 0 ? 0xFFF8D800u : 0xFFDCDCF0u;
+        for (int i = 0; i < len; i++) {
+            unsigned char c = (unsigned char)lines[l][i];
+            if (c < 0x20 || c > 0x7E) continue;
+            for (int ry = 0; ry < 8; ry++)
+                for (int rx = 0; rx < 8; rx++)
+                    if (k_osd_font[c - 0x20][ry] >> rx & 1) fb[(y + ry) * W + x0 + i * 8 + rx] = ink;
+        }
+    }
+    draw(fb, W, W, H);
 }
 
 void host_present(const uint32_t *fb, int stride, int w, int h)

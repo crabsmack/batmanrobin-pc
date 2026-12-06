@@ -6,6 +6,7 @@
 
 int  host_open(const char *title);    /* 0: no display */
 void host_input(uint16_t pads[2]);    /* GPAD_* masks of players 1-2; quits on Esc / close */
+void host_level_skip(uint16_t *pad1); /* testing (BR_LEVEL_SKIP): the level-skip code's press this frame, if typing */
 void host_audio(uint64_t frame, int how = 0);   /* the frame's sound, mixed, to the device (how: rewind_audio(),
                                                    a rewind step's frame heard backwards or silent) */
 void host_audio_silence(void);   /* rewind.cpp: one frame's length of silence (the picture held) */
@@ -16,10 +17,16 @@ void host_present(const uint32_t *fb, int stride, int w, int h);   /* the pictur
 void host_present_at(const uint32_t *fb, int stride, int w, int h, double t_us);
 void host_present_clock_reset(void);   /* high_fps turned on or off: both clocks start again from now */
 void host_osd(const char *text);       /* a hotkey's message on the picture for 2 s (up to 47 characters) */
+/* netplay.cpp (phase 7): a replayed frame's sound (the chips run, nothing heard); the scheduler's hold
+   moved onto both present clocks; the waiting screen before a match (lines centred; Esc ends it) */
+void host_audio_quiet(void);
+void host_slip(double us);
+void host_wait_screen(const char *const *lines, int n);
 
 /* the front door (runner.cpp) */
 #include <stddef.h>
-void host_detach_lone_console(void);   /* Windows, played: close the console window a double-click opened */
+int  host_detach_lone_console(void);    /* played: close the console window a double-click opened; 1: the log has nowhere to go */
+int  host_log_to_file(const char *path); /* the log (stderr) to path, the run before's kept as NAME.prev.EXT */
 void host_messages_print(int on);      /* --no-messagebox: every message box printed to stderr instead */
 int  host_messages_printed(void);      /* 1: no dialog may open (the switch, BR_NO_MESSAGEBOX, headless) */
 void host_message(const char *text);   /* a message box (before or without the window), or printed */

@@ -68,6 +68,15 @@ int ws_margin_columns(const int **set, const uint16_t (**val)[2]);
 struct GVDP;
 struct GVDPSpriteLayer;
 void ws_street_line(const struct GVDP *v, const struct GVDPSpriteLayer *layer);
+/* ... then the raster scenes' rows continued past the game's art (R38, widescreen.cpp "the raster
+   scenes' rows continued") */
+void ws_raster_line(const struct GVDP *v, const struct GVDPSpriteLayer *layer);
+
+/* The margin columns of 2-cell V-scroll, through the view (the engine's gvdp_*_ws_vscroll_column*,
+   recorded: the raster view draws with what the engine draws) */
+void ws_vcol_set(int col, uint16_t vs_a, uint16_t vs_b);
+void ws_vcol_clear(int col);
+void ws_vcol_clear_all(void);
 
 /* What the branch snapshot carries (machine.cpp nm_snapshot_save/load) */
 size_t ws_saved_size(void);
