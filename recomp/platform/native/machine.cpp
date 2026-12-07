@@ -1003,6 +1003,32 @@ static void sync_state_import(uint64_t sync)
             fprintf(stderr, " %04X%04X", nm_ram_read16(a), nm_ram_read16(a + 2u));
         fprintf(stderr, "\n");
     }
+    /* BR_RAM_LOG=A,B,ADDR[,ADDR...]: at sync points A..B the RAM words at those addresses (hex, $FF0000
+       + ADDR), one line each sync point: what an option that changes the game does to a variable (R41:
+       player 1's lives $F656 and weapon level $F67A through the game-over scenario). Testing only. */
+    static unsigned long long ram_a, ram_b;
+    static uint32_t ram_at[16];
+    static int ram_n = -1;
+    if (ram_n < 0) {
+        ram_n = 0;
+        const char *e = getenv("BR_RAM_LOG");
+        int used = 0;
+        if (e && sscanf(e, "%llu,%llu%n", &ram_a, &ram_b, &used) == 2) {
+            for (const char *q = e + used; *q == ',' && ram_n < 16; ) {
+                char *end;
+                unsigned long v = strtoul(q + 1, &end, 16);
+                if (end == q + 1) break;
+                ram_at[ram_n++] = (uint32_t)(v & 0xFFFEu);
+                q = end;
+            }
+        }
+    }
+    if (ram_n > 0 && sync >= ram_a && sync <= ram_b) {
+        fprintf(stderr, "[ram] %llu:", (unsigned long long)sync);
+        for (int i = 0; i < ram_n; i++)
+            fprintf(stderr, " %04X=%04X", ram_at[i], nm_ram_read16(ram_at[i]));
+        fprintf(stderr, "\n");
+    }
     if (!in_n || sync != in_n) return;
     FILE *f = fopen(in_p, "rb");
     std::vector<uint8_t> b;

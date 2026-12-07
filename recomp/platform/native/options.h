@@ -21,6 +21,8 @@ struct NativeOptions {
                                  section id the order table steps from to reach the chosen start */
     int lives;                /* 0 = the cartridge's (2 at the start), 1-99 = the lives every player
                                  starts with, -1 = inf: never spent (R36) */
+    int weapon_loss;          /* a lost life's weapon level: 0 = halved (the cartridge's), 1 = one level
+                                 down, 2 = kept (R41) */
 };
 
 extern NativeOptions g_opt;
@@ -44,7 +46,7 @@ int options_auto_hz(void);                  /* what auto means here: the rate (0
 int options_auto_wide(void);                /* ... and 1 = 16:9 (the launcher says so) */
 int options_set_now(const char *name, const char *value);   /* an input script's OPTION line */
 /* online play (phase 7 R3; netplay.cpp): the host's game options as text ("lives=0,weapon_level=0,
-   start_stage=0,gameplay=0"), taken by every seat (false: not such a text); options_online marks the
+   start_stage=0,weapon_loss=half,gameplay=0"), taken by every seat (false: not such a text); options_online marks the
    session online (F10 then never reaches 16:9-gameplay, or is refused when the host's is sealed) */
 std::string options_game_text(void);
 bool options_adopt_game(const std::string &t);

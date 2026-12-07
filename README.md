@@ -94,7 +94,7 @@ shared folder are the other two ways; from a command line, `--netplay lan --seat
 rollback netplay ([recomp-net](https://github.com/RetroPortingToolKit/recomp-net) and
 [rbengine](https://github.com/RetroPortingToolKit/rbengine)): each press reaches the other game
 within 5 frames, a late one is predicted and corrected, and both games compare a digest of the
-game's state as they go. The host's game options (`weapon_level`, `lives`, `start_stage`,
+game's state as they go. The host's game options (`weapon_level`, `lives`, `weapon_loss`, `start_stage`,
 `16:9-gameplay`) apply to both; picture and sound options stay each player's own. Quick saves and
 rewind are off online. Both players need the same version (the launcher says so before a game
 starts). Checked by real game processes against each other on one machine, over a simulated
@@ -135,7 +135,8 @@ batmanrobin_native.exe --options --json      # every option, its values and defa
 | `fm_ladder` | `1`, `0` | `0` turns off the YM2612's "ladder effect" distortion (the cartridge has it). |
 | `fm_filter` | `0`, `1` | `1` = a cleaner output low-pass than the console's. |
 | `weapon_level` | `0`-`6` | Every player starts with this weapon level (the original starts at 0 and raises it with pickups). Changes the game. |
-| `lives` | `0`, `inf`, or 1-99 | The lives every player starts with, as the HUD's counter shows them. `0` = the cartridge's 2; `inf` = a lost life still refills the health and halves the weapon level, but the counter never goes down (it shows 9). Changes the game. |
+| `lives` | `0`, `inf`, or 1-99 | The lives every player starts with, as the HUD's counter shows them. `0` = the cartridge's 2; `inf` = a lost life still refills the health and lowers the weapon level, but the counter never goes down (it shows 9). Changes the game. |
+| `weapon_loss` | `half`, `one`, `none` | What a lost life does to the weapon level: `half` = halved, rounding down (the original: 6, then 3, 1, 0); `one` = one level down; `none` = kept. Changes the game. |
 | `start_stage` | `0`, `2`-`4`, or a section: `1-street`, `1-gem-expo`, `1-warehouse`, `1-parade`, `2-lift`, `2-flight`, `2-clouds`, `2-airship`, `2-beam-ship`, `3-backlot`, `3-cat-head`, `3-mushrooms`, `3-spotted-room`, `3-card-hall`, `3-hatter`, `4-hall`, `4-lab`, `4-tube`, `4-freeze` | A level select: a new game starts at that stage's opening or that section, as the game itself moves on when a section ends. `0` = the beginning. |
 
 ## Check the recompilation against the original

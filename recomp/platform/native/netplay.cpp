@@ -10,7 +10,7 @@
  * A tick is a host frame of the session machine (nm_set_play(1): an extra V-int of a sync interval is
  * a frame of its own, as a played run shows it); tick t is host frame t+1 and the snapshot keyed t is
  * the state before it (key 0 right after power-on). Seat i plays pad i+1. Seat 0 hosts: its game
- * options (R3: lives, weapon_level, start_stage, whether 16:9-gameplay is on) and the controller types
+ * options (R3: lives, weapon_level, start_stage, weapon_loss, whether 16:9-gameplay is on) and the controller types
  * are sealed into the session before tick 0 (a pre-match transfer, then checked by the driver's mod-set
  * handshake: a seat with another set refuses the match); each seat keeps its own picture and sound
  * options (the canonical digest leaves the picture's state out: runner.cpp main_np_digest).
@@ -54,8 +54,9 @@ extern "C" {
 #define NP_PAD_MASK 0x0FFFu
 #define NP_PERIOD_US 16688.9   /* NTSC: 262 lines of 3420 master clocks at 53.693175 MHz */
 /* The netplay version (R5): every release whose game differs bumps it, so seats of different games
-   refuse each other at the seal instead of desyncing. 1: the first (v1.2, phase 7). */
-#define NP_VERSION "batmanrobin-native-netplay-1"
+   refuse each other at the seal instead of desyncing. 1: the first (v1.2, phase 7). 2: the weapon_loss
+   option (R41) among the sealed ones (a seat of 1 would not take it). */
+#define NP_VERSION "batmanrobin-native-netplay-2"
 
 /* The input delay D is 5 ticks (83 ms), the rollback driver's own floor (X-Men 2's measured choice):
    the scheduler's auto-delay is off unless RBE_RB_AUTO_DELAY says otherwise, so a link slower than the

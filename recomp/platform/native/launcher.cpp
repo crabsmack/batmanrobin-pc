@@ -136,9 +136,12 @@ const std::vector<Shown> &shown_table()
          {{"0", "As the cartridge"}}, false},
         {"lives", "Gameplay", "Lives",
          "The lives every player starts with, as the counter beside the health shows them (the cartridge starts at "
-         "2). Infinite: a lost life still refills the health and halves the weapon level, but the counter never goes "
+         "2). Infinite: a lost life still refills the health and lowers the weapon level, but the counter never goes "
          "down. Any number from 1 to 99 can go in settings.ini or on the command line (lives=N).",
          {{"0", "2 (original)"}, {"inf", "Infinite"}}, false},
+        {"weapon_loss", "Gameplay", "Weapon after a lost life",
+         "What a lost life does to the weapon level. The cartridge halves it, rounding down (6, then 3, 1, 0).",
+         {{"half", "Halved (original)"}, {"one", "One level down"}, {"none", "Kept"}}, false},
     };
     return t;
 }
@@ -986,7 +989,7 @@ void online_page(State &S)
             ImGui::TextColored(C_DIM, "Start yours first; it waits for the other player until they connect (Esc stops it).");
         if (!S.room) {
             ImGui::PushTextWrapPos(0);
-            ImGui::TextColored(C_DIM, "Your Gameplay options (start, lives, weapon level) and 16:9 gameplay apply to both "
+            ImGui::TextColored(C_DIM, "Your Gameplay options (start, lives, the weapon's) and 16:9 gameplay apply to both "
                                       "players; the picture and the sound stay each player's own.");
             ImGui::PopTextWrapPos();
         }

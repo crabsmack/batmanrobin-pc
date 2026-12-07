@@ -21,6 +21,12 @@ extern "C" int opt_lives(void);          /* lives (R36): 0 = the cartridge's, 1-
 /* Player_LoseLife's decrement: none with inf (the rest of a lost life still happens: the health
    refilled, the weapon level halved) */
 #define OPT_LOSE_LIFE(n)         (opt_lives() < 0 ? (uint16_t)(n) : (uint16_t)((n) - 1))
+extern "C" int opt_weapon_loss(void);    /* weapon_loss (R41): 0 = half (the cartridge's), 1 = one, 2 = none */
+/* Player_LoseLife's weapon level after a lost life: halved (the cartridge's lsr.w), one level down
+   (not below 0), or kept */
+#define OPT_WEAPON_LOSS(v)       (opt_weapon_loss() == 2 ? (uint16_t)(v) \
+                                  : opt_weapon_loss() == 1 ? (uint16_t)((v) ? (v) - 1 : 0) \
+                                  : (uint16_t)((uint16_t)(v) >> 1))
 /* high_fps (platform/native/present.cpp hf_spr_piece): the next sprite adds are one piece's, named by
    its frame slot, so the frames in between pair it with itself and not with whichever piece of the
    same object took its place in the depth order; HF_PIECE(0) after them. Presentation only. */
@@ -32,4 +38,5 @@ extern "C" void hf_spr_piece(uint32_t slot);
 #define OPT_START_SECTION(v)     ((uint16_t)(v))
 #define OPT_START_LIVES(v)       ((uint16_t)(v))
 #define OPT_LOSE_LIFE(n)         ((uint16_t)((n) - 1))
+#define OPT_WEAPON_LOSS(v)       ((uint16_t)((uint16_t)(v) >> 1))
 #endif

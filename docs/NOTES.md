@@ -4090,6 +4090,12 @@ X-Men 2's port (xmen2-pc b9d1fc6, 5e8cfe1) brought over, at the user's word.
   `inf` starts at 9 and skips the decrement; the rest of a lost life (health refilled, weapon level
   halved, rapid charge cleared) still happens. The life pickup ($135F4, +1) is unchanged. In the
   emulated modes both macros are the original expressions.
+- **`weapon_loss`** (R41, dk_opts.h `OPT_WEAPON_LOSS`): `Player_LoseLife`'s `lsr.w $2A(a0)` is the
+  only place a death lowers the weapon level (halved, rounding down: 6 -> 3 -> 1 -> 0); `one` takes
+  one level (not below 0), `none` keeps it. Not touched: a continue (`Player_InitRecord` gives the
+  start level again) and the weapon box whose value is 0 (`Item_CollectWeapon` $13C8A: one level
+  down, a pickup). Sealed online (netplay version 2). `BR_RAM_LOG=A,B,ADDR,...` (machine.cpp) prints
+  RAM words at sync points A..B: player 1's lives `$F656` and weapon level `$F67A` here.
 - **F9/F10 from auto**: F9's first turn-on uses the display's rate (144 if unknown); F10 steps on
   from what auto showed (16:9 -> 16:9-gameplay, 4:3 -> 16:9).
 - Video capture (`BR_CAPTURE`) reads widescreen before the window opens, so with `auto` it

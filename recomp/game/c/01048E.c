@@ -5,9 +5,9 @@
 /* the sprite attribute bit for a mirrored (facing left) object: bit 3 of the attribute's high byte */
 static constexpr uint16_t ATTR_FLIP_H = 0x0800;
 
-/* Player_LoseLife - takes a life: with lives left, refills the health, halves the weapon level and
- * clears the rapid-charge countdown (d0 = 0); with none, zeroes lives and health and switches the
- * HUD to GAME OVER (d0 = 1).
+/* Player_LoseLife - takes a life: with lives left, refills the health, halves the weapon level (the
+ * native runner's weapon_loss: or one level down, or kept) and clears the rapid-charge countdown
+ * (d0 = 0); with none, zeroes lives and health and switches the HUD to GAME OVER (d0 = 1).
  * In:  self = the player object (a6: +$1E record)
  * Out: d0 = 0 still playing / 1 out (moveq: its flags); a1 = HUD_PlayerOut's when out
  * Evidence: movea.l $1E(a6),a0 / subq.w #1,$6(a0) / bmi / move.w #$100,$4(a0) / lsr.w $2A(a0) /
@@ -21,7 +21,7 @@ void Player_LoseLife(uint32_t *d0, uint32_t *a1, const Vm2Obj *self, dk::Flags *
     rec->lives = OPT_LOSE_LIFE(rec->lives);   /* - 1; none with the native runner's lives=inf (R36) */
     if ((int16_t)(uint16_t)rec->lives >= 0) {
         rec->health = 0x100;
-        rec->weapon_level = (uint16_t)((uint16_t)rec->weapon_level >> 1);
+        rec->weapon_level = OPT_WEAPON_LOSS(rec->weapon_level);   /* >> 1; the native runner's weapon_loss (R41) */
         rec->rapid_charge = 0;
         *d0 = 0;
     } else {

@@ -40,7 +40,7 @@
 NativeOptions g_opt = {
     /* widescreen */ 0, /* widescreen_gameplay */ 0, /* high_fps */ 0, /* unlimited_sprites */ 0,
     /* music_voices */ 1, /* fm_ladder */ 1, /* fm_filter */ 0, /* weapon_level */ 0, /* start_section */ 0,
-    /* lives */ 0,
+    /* lives */ 0, /* weapon_loss */ 0,
 };
 
 struct OptDef {
@@ -89,6 +89,12 @@ static OptDef s_defs[] = {
     { "lives", { "0", "inf", "1", "3", "5", "9", nullptr }, "0",
       "the lives every player starts with, as the HUD counts them, 1-99 (changes the game, R36); inf = never "
       "spent (the HUD shows 9); 0 = the cartridge's 2", "0" },
+    /* R41 (the user, 2026-12-06: "options for the weapon level downgrade on death. right now iirc it
+       halves the level. two other options I'd like alongside that default: -1 level, and no downgrade
+       at all"): Player_LoseLife's lsr.w $2A(a0) */
+    { "weapon_loss", { "half", "one", "none", nullptr }, "half",
+      "the weapon level a lost life leaves (changes the game, R41): half = halved, rounding down (the "
+      "cartridge's: 6 -> 3 -> 1 -> 0); one = one level down (not below 0); none = kept", "half" },
     /* R32 (the user, 2026-11-25: xmen2's three ways and its default; the kit's porting.md "Scaling modes"):
        presentation only, the window's alone (no trace, digest or present log sees it). R35 (the user,
        2026-11-26): on by default, like music_voices; the cartridge setting is integer, every game pixel
@@ -214,6 +220,8 @@ static void apply(void)
     g_opt.high_fps = hf == "auto" ? s_auto_hz : atoi(hf.c_str());
     const std::string &l = find("lives")->value;
     g_opt.lives = l == "inf" ? -1 : atoi(l.c_str());
+    const std::string &wl = find("weapon_loss")->value;
+    g_opt.weapon_loss = wl == "none" ? 2 : wl == "one" ? 1 : 0;
     g_opt.unlimited_sprites = find("unlimited_sprites")->value == "1";
     g_opt.music_voices = find("music_voices")->value == "1";
     g_opt.fm_ladder = find("fm_ladder")->value == "1";
@@ -229,6 +237,7 @@ static void apply(void)
 extern "C" int opt_weapon_level(void) { return g_opt.weapon_level; }
 extern "C" int opt_start_section(void) { return g_opt.start_section; }
 extern "C" int opt_lives(void) { return g_opt.lives; }
+extern "C" int opt_weapon_loss(void) { return g_opt.weapon_loss; }
 
 static std::string json_str(const std::string &s)
 {
@@ -324,7 +333,7 @@ void options_toggle_high_fps(void)
 static int s_online;    /* 1 in an online session */
 static int s_sealed_gameplay;
 
-static const char *const k_game_options[] = { "lives", "weapon_level", "start_stage" };
+static const char *const k_game_options[] = { "lives", "weapon_level", "start_stage", "weapon_loss" };
 
 std::string options_game_text(void)
 {
