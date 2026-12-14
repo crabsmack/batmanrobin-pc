@@ -17,6 +17,12 @@ void host_present(const uint32_t *fb, int stride, int w, int h);   /* the pictur
 void host_present_at(const uint32_t *fb, int stride, int w, int h, double t_us);
 void host_present_clock_reset(void);   /* high_fps turned on or off: both clocks start again from now */
 void host_osd(const char *text);       /* a hotkey's message on the picture for 2 s (up to 47 characters) */
+/* a notice of up to 3 lines at the bottom of the picture for ms (achievements.cpp's unlocks); queued
+   behind the one showing. Lines too wide for the picture are cut; characters the font lacks show as ? */
+void host_notice(const char *const *lines, int n, int ms);
+/* ... with an image at its left (ARGB, up to 64 x 64 game pixels): an achievement's badge */
+void host_notice_image(const char *const *lines, int n, int ms, const uint32_t *argb, int iw, int ih);
+void host_notice_into(uint32_t *buf, int stride, int w, int h);   /* BR_CAPTURE_NOTICES: into the capture, frame-timed */
 /* netplay.cpp (phase 7): a replayed frame's sound (the chips run, nothing heard); the scheduler's hold
    moved onto both present clocks; the waiting screen before a match (lines centred; Esc ends it) */
 void host_audio_quiet(void);

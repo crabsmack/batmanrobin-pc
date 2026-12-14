@@ -83,6 +83,30 @@ while the game runs and are gone when it quits (nothing is written to disk). `se
 `[rewind]`: `seconds = 60` (0-3600; 0 turns rewind off, the quick saves still work), `sound =
 reversed` or `silent`.
 
+**Achievements:** the game's [RetroAchievements](https://retroachievements.org/game/168) set, the one
+made for the Mega Drive cartridge, unlocks as you play, in **casual mode** (RetroAchievements'
+softcore). Sign in once on the launcher's **Achievements** tab with your RetroAchievements account;
+unlocks show at the bottom of the picture with the achievement's badge (fetched from RetroAchievements
+once and kept in `achievements\` beside the program). Casual mode allows everything this port has, so every
+option, quick saves and rewind stay on. RetroAchievements doesn't take hardcore unlocks from ports
+yet, so the port never sends any. Online, each player earns their own, signed in on their own PC (or
+not at all). Your password goes to RetroAchievements once; `settings.ini` keeps your user name and
+the token RetroAchievements gives back, never the password (Sign out removes the token):
+
+```ini
+[achievements]
+enabled = 1
+user = YourName
+token = ...
+```
+
+It identifies itself to RetroAchievements as `batmanrobin-pc/<version> (<system>)`. On Linux it uses
+the system's libcurl (installed almost everywhere; Debian/Ubuntu: `libcurl4`); without it the game
+plays and says achievements are off. Checked against a test server (`tools/achievecheck.py`): the
+set's memory as RetroAchievements' emulator shows it (a byte-order control that a planted wrong order
+trips), the progress through quick saves and rewind (with controls that don't put it back), two
+online seats unlocking on the same frames, casual-only awards, and the launcher's sign-in.
+
 **Online play (two players, two computers, no server):** in the launcher's Online tab the host
 presses GET A CODE and sends the code it shows (`BAT-...`) to the other player, who pastes it under
 Join a game; the game starts on both a second later (the host is player 1). The code holds the
@@ -112,11 +136,13 @@ computers after an online game. It can hold paths on your PC and network address
 
 ## Options
 
-By default the port plays exactly as the cartridge does: every option that changes the game is
-off. What is on by default changes only what you see and hear: `widescreen` and `high_fps` are
-`auto` (they follow your display), `music_voices` gives the music chips of its own, and `scaling`
-fills the window. `widescreen=0,high_fps=0,music_voices=0,scaling=integer` gives the cartridge's
-picture and sound. Set them on the command line, or in `settings.ini` beside the
+By default the port follows your display: `widescreen` and `high_fps` are `auto`, and on a
+widescreen display `auto` is the **16:9-gameplay** mode, which plays slightly differently from the
+cartridge (enemies become active across the wide view); on a 4:3 or 5:4 display, and in every
+automated check, it is the original 4:3. `unlimited_sprites` is on (no sprite flicker),
+`music_voices` gives the music chips of its own, and `scaling` fills the window. Every other option
+that changes the game is off. `widescreen=0,high_fps=0,unlimited_sprites=0,music_voices=0,scaling=integer`
+gives the cartridge's game, picture and sound. Set them on the command line, or in `settings.ini` beside the
 executable under `[options]` (the command line wins):
 
 ```
@@ -126,9 +152,9 @@ batmanrobin_native.exe --options --json      # every option, its values and defa
 
 | Option | Values | What it does |
 |---|---|---|
-| `widescreen` | `auto`, `0`, `16:9`, `16:9-gameplay` | The default, `auto`, is `16:9` on a display wider than 3:2 (16:10, 16:9, ultrawide), else `0`; it never picks `16:9-gameplay`. A 16:9 view. `16:9`: the game itself plays exactly as in 4:3; the extra margins are drawn from the level, and enemies appear about 40 px inside them, where the original creates them. `16:9-gameplay`: enemies and objects become active across the whole wide view and the players can walk into the margins; fights play slightly differently from the original. **F10** steps through `0`, `16:9` and `16:9-gameplay` in game. |
+| `widescreen` | `auto`, `0`, `16:9`, `16:9-gameplay` | The default, `auto`, is `16:9-gameplay` on a display wider than 3:2 (16:10, 16:9, ultrawide), else `0` (online, the host's choice of `16:9-gameplay` applies to both players). A 16:9 view. `16:9`: the game itself plays exactly as in 4:3; the extra margins are drawn from the level, and enemies appear about 40 px inside them, where the original creates them. `16:9-gameplay`: enemies and objects become active across the whole wide view and the players can walk into the margins; fights play slightly differently from the original. **F10** steps through `0`, `16:9` and `16:9-gameplay` in game. |
 | `high_fps` | `auto`, `0`, `120`, `144`, `165`, `240`, or any 61-1000 | The default, `auto`, is the display's own rate when it is over 60 Hz (and the next display's when the window moves to another), else `0`. Frames in between the game's 60 Hz frames, with sprites and scrolling interpolated. Each 1/60 s is split evenly into the rate's share rounded (120 and 144: 2 pictures, 165: 3, 240: 4), so a display at a multiple of 60 shows every picture for the same time; set your display's rate. The automated checks run it at 120 and 144 Hz. **F9** toggles it in game. |
-| `unlimited_sprites` | `0`, `1` | No sprite flicker: no per-line sprite limit and no 80-sprite cap. |
+| `unlimited_sprites` | `1`, `0` | No sprite flicker: no per-line sprite limit and no 80-sprite cap. On by default; `0` = the cartridge's flicker. |
 | `scaling` | `sharp_bilinear`, `integer`, `nearest` | How the picture is enlarged to the window. `sharp_bilinear` (the default): fills the window with every game pixel the same size, blending one screen pixel where two meet. `integer`: the largest whole multiple that fits, sharp, with a black border. `nearest`: fills the window, sharp, but at most sizes some pixels come out a screen pixel wider or taller than others. At a whole multiple (the 3x window) all three look the same. **F4** switches it in game. |
 | `shader_preset` | a path to a `.slangp` file, or empty (the default: none) | The picture through a RetroArch shader preset, by [librashader](https://github.com/SnowflakePowered/librashader). Off by default, and no presets come with the game: get them from libretro's [slang-shaders](https://github.com/libretro/slang-shaders) and give the `.slangp` file's path (a relative path is from the program's folder; the launcher has a Browse button). The library comes with the game (`librashader.dll` on Windows, the upstream release; `librashader.so` on Linux, built from the same release's source, which needs OpenGL 3.3). Without it, or with a preset that doesn't load, the game says so in its log and shows the plain picture. **F8** turns it off and on in game. |
 | `music_voices` | `1`, `0` | The music gets sound chips of its own, so sound effects no longer cut its notes. `0` = shared chips, as on the cartridge. |

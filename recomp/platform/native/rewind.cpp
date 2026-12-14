@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 
+#include "achievements.h"
 #include "host_sdl.h"
 #include "native_machine.h"
 #include "options.h"
@@ -155,11 +156,37 @@ bool decode(const Snapshot &newer, const std::vector<uint8_t> &d, Snapshot &olde
     return p == end;
 }
 
+/* RetroAchievements' progress (achievements.cpp; empty when off): older given newer, as one section */
+void encode_blob(const std::vector<uint8_t> &older, const std::vector<uint8_t> &newer, std::vector<uint8_t> &o)
+{
+    o.clear();
+    if (older.empty() && newer.empty()) return;
+    bool x = older.size() == newer.size();
+    put_var(o, older.size());
+    o.push_back(x ? 0 : 1);
+    put_runs(o, older.data(), x ? newer.data() : nullptr, older.size());
+}
+
+bool decode_blob(const std::vector<uint8_t> &newer, const std::vector<uint8_t> &d, std::vector<uint8_t> &older)
+{
+    older.clear();
+    if (d.empty()) return newer.empty();   /* none kept: both were empty (off, or no set yet) */
+    const uint8_t *p = d.data(), *end = d.data() + d.size();
+    uint64_t n;
+    if (!get_var(p, end, &n) || p >= end || n > (16u << 20)) return false;
+    bool x = *p++ == 0;
+    if (x && newer.size() != n) return false;
+    if (x) older = newer;
+    else older.assign((size_t)n, 0);
+    return get_runs(p, end, older.data(), (size_t)n, x) && p == end;
+}
+
 /* ---- the ring and the slots --------------------------------------------------------------------- */
 
 struct Entry {
     std::vector<uint8_t> back;    /* S_k -> S_(k-1) */
     std::vector<uint8_t> input;   /* what frame k began with (main_frame_input) */
+    std::vector<uint8_t> ach;     /* achievements' progress after frame k -> after frame k-1 */
     uint64_t digest;              /* S_k's */
     uint64_t frame;               /* k */
 };
@@ -167,6 +194,7 @@ struct Entry {
 struct Slot {
     Snapshot snap;
     std::vector<uint8_t> timeline;   /* main_timeline_save */
+    std::vector<uint8_t> ach;        /* achievements' progress (achievements_progress) */
     bool used = false;
 };
 
@@ -182,6 +210,7 @@ size_t s_ring_bytes;
 Snapshot s_top;            /* the newest state, whole (S of the ring's newest frame) */
 uint64_t s_top_digest, s_top_frame;
 bool s_have_top;
+std::vector<uint8_t> s_top_ach;   /* achievements' progress with s_top */
 Slot s_slot[SLOTS];
 int s_cur_slot;
 const char *s_skip;        /* BR_REWIND_SKIP */
@@ -219,7 +248,7 @@ void ring_clear(void)
 void trim(void)
 {
     while (!s_ring.empty() && (s_ring.size() > s_max_frames || s_ring_bytes > RING_CAP_BYTES)) {
-        s_ring_bytes -= s_ring.front().back.size() + s_ring.front().input.size();
+        s_ring_bytes -= s_ring.front().back.size() + s_ring.front().input.size() + s_ring.front().ach.size();
         s_ring.pop_front();
         c_dropped++;
     }
@@ -230,16 +259,20 @@ void push(void)
 {
     auto t0 = std::chrono::steady_clock::now();
     static Snapshot now;
+    static std::vector<uint8_t> ach;
     state_save(now);
+    achievements_progress(ach);
     uint64_t dg = state_digest(now), f = nm_frame_no();
     if (s_have_top) {
         Entry e;
         encode(s_top, now, e.back);
         e.back.shrink_to_fit();
+        encode_blob(s_top_ach, ach, e.ach);
+        e.ach.shrink_to_fit();
         main_frame_input(e.input);
         e.digest = dg;
         e.frame = f;
-        size_t bytes = e.back.size() + e.input.size();
+        size_t bytes = e.back.size() + e.input.size() + e.ach.size();
         s_ring_bytes += bytes;
         c_push_bytes += bytes;
         s_ring.push_back(std::move(e));
@@ -248,6 +281,7 @@ void push(void)
         c_pushed++;
     }
     std::swap(s_top, now);
+    std::swap(s_top_ach, ach);
     s_top_digest = dg;
     s_top_frame = f;
     s_have_top = true;
@@ -280,15 +314,18 @@ bool step_back(void)
 {
     if (s_ring.size() < 2) return false;
     static Snapshot older, before;
-    if (!decode(s_top, s_ring.back().back, older)) return broken();
-    s_ring_bytes -= s_ring.back().back.size() + s_ring.back().input.size();
+    static std::vector<uint8_t> older_ach, before_ach;
+    if (!decode(s_top, s_ring.back().back, older) || !decode_blob(s_top_ach, s_ring.back().ach, older_ach)) return broken();
+    s_ring_bytes -= s_ring.back().back.size() + s_ring.back().input.size() + s_ring.back().ach.size();
     s_ring.pop_back();
     std::swap(s_top, older);   /* S_(C-1) */
+    std::swap(s_top_ach, older_ach);
     const Entry &e = s_ring.back();   /* frame C-1: its input, S_(C-1)'s digest; S_(C-2) from its bytes */
     s_top_digest = e.digest;
     s_top_frame = e.frame;
-    if (!decode(s_top, e.back, before)) return broken();
+    if (!decode(s_top, e.back, before) || !decode_blob(s_top_ach, e.ach, before_ach)) return broken();
     state_load(before, s_skip);
+    achievements_restore(before_ach);   /* frame C-1 runs again from there: its conditions with it */
     /* reversed: the queue holds the rewind's own sound, in order (dropped once, when the hold began) */
     jumped(s_reversed);
     main_replay_input(e.input);
@@ -317,6 +354,7 @@ void do_save(void)
     Slot &sl = s_slot[s_cur_slot];
     state_save(sl.snap);
     main_timeline_save(sl.timeline);
+    achievements_progress(sl.ach);
     sl.used = true;
     c_saves++;
     say("SAVED TO SLOT %d", s_cur_slot + 1);
@@ -332,9 +370,11 @@ void do_load(void)
     }
     state_load(sl.snap, s_skip);
     main_timeline_load(sl.timeline);
+    achievements_restore(sl.ach);
     jumped();
     ring_clear();   /* the ring's frames are another timeline's: it starts again here, from the slot's */
     s_top = sl.snap;
+    s_top_ach = sl.ach;
     s_top_digest = state_digest(s_top);
     s_top_frame = nm_frame_no();
     s_have_top = true;

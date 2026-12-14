@@ -48,6 +48,33 @@ if(NOT TARGET retcomm_rbengine)
     add_subdirectory("${RECOMP_ROOT}/external/rbengine" "${CMAKE_BINARY_DIR}/rbengine" EXCLUDE_FROM_ALL)
 endif()
 
+# RetroAchievements, casual mode (platform/native/achievements.cpp, docs/NOTES.md "Achievements"):
+# rcheevos v12.5.0, vendored (MIT, platform/native/external/rcheevos), in a library of its own so the
+# game's compile options stay the game's. Its requests go out through the system's HTTPS: WinHTTP on
+# Windows, libcurl loaded at run time on Linux (platform/native/http.cpp), so nothing new is needed to
+# start the program, and a system without libcurl plays without achievements. From the X-Men 2 port's
+# native.cmake.
+set(BR_RC "${NATIVE_DIR}/external/rcheevos")
+if(NOT TARGET br_rcheevos)
+    add_library(br_rcheevos STATIC
+        "${BR_RC}/src/rc_client.c" "${BR_RC}/src/rc_compat.c" "${BR_RC}/src/rc_util.c"
+        "${BR_RC}/src/rc_version.c"
+        "${BR_RC}/src/rapi/rc_api_common.c" "${BR_RC}/src/rapi/rc_api_info.c"
+        "${BR_RC}/src/rapi/rc_api_runtime.c" "${BR_RC}/src/rapi/rc_api_user.c"
+        "${BR_RC}/src/rcheevos/alloc.c" "${BR_RC}/src/rcheevos/condition.c" "${BR_RC}/src/rcheevos/condset.c"
+        "${BR_RC}/src/rcheevos/consoleinfo.c" "${BR_RC}/src/rcheevos/format.c" "${BR_RC}/src/rcheevos/lboard.c"
+        "${BR_RC}/src/rcheevos/memref.c" "${BR_RC}/src/rcheevos/operand.c" "${BR_RC}/src/rcheevos/rc_validate.c"
+        "${BR_RC}/src/rcheevos/richpresence.c" "${BR_RC}/src/rcheevos/runtime.c"
+        "${BR_RC}/src/rcheevos/runtime_progress.c" "${BR_RC}/src/rcheevos/trigger.c" "${BR_RC}/src/rcheevos/value.c"
+        "${BR_RC}/src/rhash/md5.c")
+    target_include_directories(br_rcheevos PUBLIC "${BR_RC}/include" PRIVATE "${BR_RC}/src")
+    find_package(Threads REQUIRED)   # rc_client's mutexes
+    target_link_libraries(br_rcheevos PUBLIC Threads::Threads)
+    if(MSVC)
+        target_compile_options(br_rcheevos PRIVATE /W3 /wd4996 /utf-8)
+    endif()
+endif()
+
 function(native_runner TARGET)
     cmake_parse_arguments(NR "" "" "SOURCES;DEFS" ${ARGN})
     add_executable(${TARGET} ${NR_SOURCES}
@@ -76,6 +103,8 @@ function(native_runner TARGET)
         "${NATIVE_IMGUI}/backends/imgui_impl_sdlrenderer2.cpp"
         "${NATIVE_DIR}/crash_report.cpp"
         "${NATIVE_DIR}/capture.cpp"
+        "${NATIVE_DIR}/achievements.cpp"
+        "${NATIVE_DIR}/http.cpp"
         "${NATIVE_DIR}/netplay.cpp"
         "${NATIVE_DIR}/room.cpp"
         "${NATIVE_DIR}/joincode.cpp"
@@ -102,9 +131,12 @@ function(native_runner TARGET)
     target_include_directories(${TARGET} PRIVATE ${GAME_INCLUDE_DIRS} "${CMAKE_SOURCE_DIR}/game/include"
                                "${CMAKE_SOURCE_DIR}/platform" "${NATIVE_DIR}" "${NATIVE_IMGUI}" "${NATIVE_IMGUI}/backends"
                                "${NATIVE_FONTS_DIR}")
-    target_link_libraries(${TARGET} PRIVATE SDL2::SDL2main SDL2::SDL2 recomp_net retcomm_rbengine)
+    target_link_libraries(${TARGET} PRIVATE SDL2::SDL2main SDL2::SDL2 recomp_net retcomm_rbengine br_rcheevos)
+    target_include_directories(${TARGET} PRIVATE "${BR_RC}/src" "${NATIVE_DIR}/external/stb")   # rhash/md5.h, stb_image.h (achievements.cpp)
     if(WIN32)
-        target_link_libraries(${TARGET} PRIVATE comdlg32)   # host_sdl.cpp's ROM picker
+        target_link_libraries(${TARGET} PRIVATE comdlg32 winhttp)   # host_sdl.cpp's ROM picker; http.cpp
+    else()
+        target_link_libraries(${TARGET} PRIVATE ${CMAKE_DL_LIBS})   # http.cpp: libcurl by dlopen
     endif()
     if(MSVC)
         target_compile_options(${TARGET} PRIVATE /W3 /WX- /utf-8 /wd4102 /wd4996)

@@ -1,5 +1,6 @@
 /* crash_report.cpp - the session's input log and the report a stop leaves (crash_report.h). */
 #include "crash_report.h"
+#include "achievements.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -301,7 +302,8 @@ void crash_report_write(const char *reason)
     std::string log = write_log(dir + "/inputs.input", replay);
     std::string rep = dir + "/report.txt";
     if (FILE *f = fopen(rep.c_str(), "w")) {
-        fprintf(f, "The Adventures of Batman and Robin (native port, %s) stopped.\n\n", GENESIS_GAME_VERSION);
+        const std::string ver = program_version();   /* build.txt's (achievements.h): "" in a dev build */
+        fprintf(f, "The Adventures of Batman and Robin (native port, %s) stopped.\n\n", ver.empty() ? "dev build" : ("v" + ver).c_str());
         fprintf(f, "Why:      %s\n", reason);
         fprintf(f, "Frame:    %llu frames since power-on\n", (unsigned long long)s_frames);
         fprintf(f, "Options:  %s (at the stop)\n", options_cli().c_str());

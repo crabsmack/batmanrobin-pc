@@ -308,6 +308,20 @@ extern "C" void ws_draw_power_on(void)
     gvdp_set_host_sprites(g_opt.widescreen ? draw_line : nullptr, nullptr);
 }
 
+/* The renderer's host-sprite layer (the margins' draws) as the option is now: called at power-on and
+   before every frame (widescreen.cpp ws_frame_setup). Set only at power-on, a played start with
+   widescreen=auto never had it: auto resolves when the window opens, after power-on, so every margin
+   draw was lost (0 pixels; 5.45 M terrain and 5.33 M raster errors in the 2026-12-13 playtest's replay,
+   0 with widescreen on at power-on). The same for F10 from 0.
+   BR_WS_FOLLOW_POWER_ON=1 is the control (tools/playtest_checks.py late-ws): the layer set at power-on
+   only, as before the fix. */
+extern "C" void ws_draw_follow_option(void)
+{
+    static const bool s_power_on_only = getenv("BR_WS_FOLLOW_POWER_ON") && *getenv("BR_WS_FOLLOW_POWER_ON") == '1';
+    if (s_power_on_only) return;
+    gvdp_set_host_sprites(g_opt.widescreen ? draw_line : nullptr, nullptr);
+}
+
 static std::string u64s(uint64_t v) { return std::to_string((unsigned long long)v); }
 
 std::string ws_draw_json(void)

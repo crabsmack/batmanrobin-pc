@@ -48,6 +48,10 @@
  *   BR_PAD_SELFTEST=1     the controllers' slots and bindings with virtual controllers (host_sdl.cpp)
  *   BR_LAUNCHER_TEST=F    the launcher driven by a script, headless; BR_LAUNCHER_DRYRUN=1 prints its plan
  *   BR_PICK_ROM_TEST=P    the file picker's answer ("" = cancelled)
+ *   BR_HTTP_SELFTEST=URL  one GET through the system's HTTPS with the achievements' User-Agent (achievements.cpp)
+ * RetroAchievements (achievements.cpp, docs/NOTES.md "Achievements"): casual mode, a played run signed in
+ * (settings.ini [achievements]), or any run with BR_RA_FAKE=DIR (the test server, tools/achievecheck.py).
+ * The conditions read each frame shown (not a rollback's replay), after its logic.
  *
  * Adapted in part from segagenesisrecomp (runner/main.c's frame loop, branch plans and benchmark
  * line) and this game's spec.c, PolyForm Noncommercial License 1.0.0, Copyright (c) 2026 Matthew
@@ -79,6 +83,7 @@ extern "C" {
 #include "crash_report.h"
 #include "capture.h"
 #include "crc32_fast.h"
+#include "achievements.h"
 #include "launcher.h"
 #include "rewind.h"
 #include "state.h"
@@ -243,6 +248,7 @@ static void load_rom(const char *path)
     }
     memset(g_rom, 0, sizeof g_rom);
     memcpy(g_rom, img.data(), DK_ROM_SIZE);
+    achievements_rom(g_rom, DK_ROM_SIZE);   /* its RetroAchievements hash: the plain cartridge's MD5, whatever the dump's form */
     if (strcmp(form, "plain")) fprintf(stderr, "[native] %s: the cartridge (%s)\n", path, form);
 }
 
@@ -868,6 +874,7 @@ int main(int argc, char **argv)
     }
     if (const char *t = getenv("BR_PAD_SELFTEST"); t && *t && strcmp(t, "0")) return host_pad_selftest();
     if (const char *t = getenv("BR_REWIND_SELFTEST"); t && *t && strcmp(t, "0")) return rewind_selftest();   /* rewind.cpp */
+    if (const char *t = getenv("BR_HTTP_SELFTEST"); t && *t) return achievements_http_selftest(t);   /* achievements.cpp */
     /* The front door (the kit's playbook/porting.md): a played run (no --benchmark) closes the console
        window a double-click opened, says what went wrong in a message box, and, with no ROM given, may
        show the launcher and find the ROM. A harness run passes a ROM and --benchmark: none of this. */
@@ -1005,6 +1012,7 @@ int main(int argc, char **argv)
         if (script && !ns_load(script)) return 2;
         ns_tick(0);
         s_np_buffer = 1;
+        achievements_init(false);    /* BR_RA_FAKE only: each seat its own sign-in (tools/achievecheck.py) */
         netplay_run(benchmark);      /* never returns */
     }
 
@@ -1021,6 +1029,8 @@ int main(int argc, char **argv)
     }
     ns_tick(0);   /* directive time 0 is for frame 1 (main.c: the exact runners tick once first) */
     rewind_init(0);   /* on only with BR_REWIND_KEYS (tools/rewindcheck.py) */
+    achievements_init(false);   /* on only with BR_RA_FAKE (tools/achievecheck.py) */
+    if (plan && achievements_on()) { fprintf(stderr, "BR_RA_FAKE and --branch-plan: one or the other\n"); return 2; }
     if (rewind_on()) {
         if (plan) { fprintf(stderr, "BR_REWIND_KEYS and --branch-plan: one or the other\n"); return 2; }
         s_in_script.resize(ns_position_save(nullptr));
@@ -1055,6 +1065,7 @@ int main(int argc, char **argv)
         hf_frame_done();   /* this frame's last display is R_(k-1) for the next */
         s_last_frame = ++s_ticks;
         frame_num++;
+        achievements_frame(nm_frame_no());   /* BR_RA_FAKE: the conditions on this frame's RAM, before rewind's keys */
         if (s_digest) digest_row(frame_num - 1, rendered);   /* phase 7: tick frame_num-1's digest */
         ns_tick(frame_num);
         if (ns_should_exit()) {
@@ -1242,6 +1253,7 @@ void main_np_tick(const uint16_t pads[2], int replay)
         host_audio_quiet();   /* headless: the chips run and their buffers drain as a played seat's, nothing heard */
     }
     if (!replay) {
+        achievements_frame(nm_frame_no());   /* a tick shown (a rollback's replay is not): its conditions */
         fb = nm_framebuffer(&stride, &w, &h);
         capture_frame(fb, stride, w, h);   /* BR_CAPTURE (capture.cpp) */
         if (s_played_run) show(s_np_shown, fb, stride, w, h);
@@ -1280,9 +1292,11 @@ static int play(void)
     s_played_run = 1;
     if (netplay_enabled()) {   /* online (phase 7 R4): no quick saves, rewind or level skip; the session runs */
         atexit(report_played);
+        achievements_init(true);   /* each seat its own sign-in, or none */
         netplay_run(0);
     }
     rewind_init(1);   /* quick saves and rewind: F5-F7, Rewind held */
+    achievements_init(true);   /* RetroAchievements, casual: when signed in (settings.ini [achievements]) */
     atexit(report_played);
     uint64_t frame = 0;
     /* BR_PLAY_SCRIPT=F: the pads from an input script instead of the controllers, one script frame
@@ -1322,6 +1336,7 @@ static int play(void)
             crash_report_write("the game stopped (its machine ended the run)");
             return 1;
         }
+        achievements_frame(nm_frame_no());   /* the conditions on this frame's RAM, before rewind keeps it */
         host_audio(++frame, rewind_audio());   /* a rewind step's frame: backwards or silent ([rewind] sound) */
         int stride, w, h;
         const uint32_t *fb = nm_framebuffer(&stride, &w, &h);

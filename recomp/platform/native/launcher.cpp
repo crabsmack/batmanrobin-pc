@@ -13,7 +13,7 @@
  *
  * Testing (no person): BR_LAUNCHER_TEST=FILE runs one command per frame on a hidden window (with
  * SDL_VIDEODRIVER=dummy, headless): `tab play|options|controls`, `set KEY VALUE` (an option), `rom PATH`,
- * `show 0|1`, `focus KEY`, `shot FILE.bmp`, `press play|quit`; for the Controls page `player N`, `bind P
+ * `show 0|1`, `focus KEY` (its help shown, its row scrolled into view), `shot FILE.bmp`, `press play|quit`; for the Controls page `player N`, `bind P
  * BUTTON key|key2|pad|pad2 INPUT|none`, `capture P BUTTON key|pad`, `keys P arrows|wasd|none`,
  * `controller P auto|none|GUID`, `deadzone P N`, `reset P`, and a virtual controller: `vpad`, `vpress
  * BUTTON 0|1`, `vaxis AXIS VALUE` (SDL's names). runner.cpp's BR_LAUNCHER_DRYRUN=1 prints the plan
@@ -21,6 +21,8 @@
  * host|dir|code|router VALUE`, `press host|join|cancel`; for join codes (room.cpp) `wait
  * open|guests1|seated|error|idle|sleep [SECONDS]` (holds the script until then; 30 s), `code-to FILE` (the
  * host's code, for the joiner's script) and `how upnp|stun|...` (the router's answer as shown).
+ * Achievements: `tab achievements`, `ra_signin USER PASS` (BR_RA_FAKE's test server answers), `wait
+ * signed`, `ra_signout`.
  *
  * Online (phase 7: docs/phases/P7-online.md R2, R3): with a join code (the default), the host's GET A CODE
  * opens a room (room.cpp: its port, its router asked, a code of its addresses); the joiner pastes the code
@@ -39,11 +41,15 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <memory>
+#include <mutex>
+#include <thread>
 
 #include "imgui.h"
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_sdlrenderer2.h"
 
+#include "achievements.h"
 #include "controls.h"
 #include "host_sdl.h"
 #include "launcher.h"
@@ -67,10 +73,6 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
-#endif
-
-#ifndef GENESIS_GAME_VERSION
-#define GENESIS_GAME_VERSION ""
 #endif
 
 namespace {
@@ -175,7 +177,7 @@ std::string value_label(int i, const std::string &v)
 {
     const char *key = options_name(i);
     if (v == "auto" && !strcmp(key, "widescreen"))   /* R36: what auto picked on this display */
-        return options_auto_wide() ? "Auto (16:9 here)" : "Auto (4:3 here)";
+        return options_auto_wide() ? "Auto (16:9 gameplay here)" : "Auto (4:3 here)";   /* R42 */
     if (v == "auto" && !strcmp(key, "high_fps"))
         return options_auto_hz() ? "Auto (" + std::to_string(options_auto_hz()) + " Hz here)" : "Auto (60 here)";
     if (const Shown *s = shown(key))
@@ -195,7 +197,15 @@ bool differs_from_cart(int i) { return options_get(i) != options_cartridge(i); }
 
 /* ---- state ------------------------------------------------------------------------------------- */
 
-enum Tab { TAB_PLAY, TAB_OPTIONS, TAB_CONTROLS, TAB_ONLINE };
+enum Tab { TAB_PLAY, TAB_OPTIONS, TAB_CONTROLS, TAB_ONLINE, TAB_ACHIEVEMENTS };
+
+/* the Achievements page's sign-in, a request to RetroAchievements on a thread of its own; the page
+   reads the answer (and writes settings.ini) on the UI thread */
+struct RaSignIn {
+    std::mutex mu;
+    bool done = false, ok = false;
+    AchSignIn got;
+};
 enum Press { PRESS_NONE, PRESS_PLAY, PRESS_HOST, PRESS_JOIN, PRESS_CANCEL, PRESS_QUIT };
 enum Conn { CONN_CODE, CONN_DIRECT, CONN_ICE };
 
@@ -226,6 +236,12 @@ struct State {
     Uint32 cap_t0 = 0;
     bool nav_hold = false;      /* a controller input just bound: no controller navigation until all is let go */
     std::string ctl_note;       /* what the last binding did */
+    std::string scroll_to;      /* BR_LAUNCHER_TEST `focus KEY`: that option's row scrolled into view */
+    /* the Achievements page */
+    char ra_user[128] = "", ra_pass[256] = "";
+    std::shared_ptr<RaSignIn> ra_job;   /* a sign-in on its way */
+    std::string ra_note;                /* its answer, or what changed */
+    bool ra_note_bad = false;
 };
 
 void check_rom(State &S)
@@ -350,6 +366,7 @@ void option_row(State &S, int i)
     ImGui::PushID(key);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(sh ? sh->label : key);
+    if (S.scroll_to == key) { ImGui::SetScrollHereY(0.3f); S.scroll_to.clear(); }
     if (differs_from_cart(i)) { ImGui::SameLine(); ImGui::TextColored(C_TITLE, "*"); }
     ImGui::SameLine(LABEL_W);
     ImGui::SetNextItemWidth(FIELD_W);
@@ -1008,8 +1025,9 @@ void online_page(State &S)
         ImGui::Spacing();
         if (!S.join) {
             ImGui::TextColored(C_DIM, "The host's game options apply; your picture and sound options stay yours.");
-            ImGui::TextColored(C_DIM, "Both players need the same version of the game%s%s%s.", GENESIS_GAME_VERSION[0] ? " (this one: " : "",
-                               GENESIS_GAME_VERSION, GENESIS_GAME_VERSION[0] ? ")" : "");
+            const std::string ver = program_version();   /* build.txt's (achievements.h) */
+            ImGui::TextColored(C_DIM, "Both players need the same version of the game%s%s%s.", ver.empty() ? "" : " (this one: v",
+                               ver.c_str(), ver.empty() ? "" : ")");
         }
     }
     ImGui::Spacing();
@@ -1049,6 +1067,89 @@ void footer(State &S)
         ImGui::SetTooltip("Choose your ROM first (Play page).");
 }
 
+/* RetroAchievements (achievements.cpp, docs/NOTES.md "Achievements"): sign in once; casual mode only */
+void ra_start_sign_in(State &S)
+{
+    if (S.ra_job || !S.ra_user[0] || !S.ra_pass[0]) return;
+    auto job = std::make_shared<RaSignIn>();
+    S.ra_job = job;
+    S.ra_note = "Signing in...";
+    S.ra_note_bad = false;
+    std::string user = S.ra_user, pass = S.ra_pass;
+    memset(S.ra_pass, 0, sizeof S.ra_pass);   /* the password goes to RetroAchievements once, and nowhere else */
+    std::thread([job, user, pass]() {
+        AchSignIn got;
+        bool ok = achievements_sign_in(user, pass, &got);
+        std::lock_guard<std::mutex> g(job->mu);
+        job->got = got;
+        job->ok = ok;
+        job->done = true;
+    }).detach();
+}
+
+void ra_poll(State &S)
+{
+    if (!S.ra_job) return;
+    std::lock_guard<std::mutex> g(S.ra_job->mu);
+    if (!S.ra_job->done) return;
+    if (S.ra_job->ok && achievements_remember(S.ra_job->got)) {
+        S.ra_note = "Signed in. Achievements unlock as you play.";
+        S.ra_note_bad = false;
+    } else {
+        S.ra_note = "Not signed in: " + (S.ra_job->ok ? std::string("could not write settings.ini") : S.ra_job->got.error);
+        S.ra_note_bad = true;
+    }
+    S.ra_job.reset();
+}
+
+void achievements_page(State &S)
+{
+    ra_poll(S);
+    ImGui::SeparatorText("RetroAchievements");
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextUnformatted("Earn this game's achievements on RetroAchievements as you play: the set made for the Mega Drive "
+                           "cartridge, in casual mode. Casual mode allows everything this port has (its options, quick "
+                           "saves, rewind); RetroAchievements doesn't take hardcore unlocks from PC ports yet. Online, "
+                           "each player earns their own, signed in on their own PC.");
+    ImGui::PopTextWrapPos();
+    ImGui::Spacing();
+    std::string who = achievements_signed_in_user();
+    if (!who.empty()) {
+        ImGui::TextColored(C_OK, "Signed in as %s", who.c_str());
+        bool on = achievements_enabled_ini();
+        if (ImGui::Checkbox("Earn achievements when I play", &on)) achievements_set_enabled_ini(on);
+        if (ImGui::Button("Sign out")) {
+            achievements_sign_out();
+            S.ra_note = "Signed out.";
+            S.ra_note_bad = false;
+        }
+    } else {
+        ImGui::TextUnformatted("Sign in with your RetroAchievements account (free, at retroachievements.org):");
+        float w = px(260);
+        ImGui::SetNextItemWidth(w);
+        ImGui::InputTextWithHint("##rauser", "User name", S.ra_user, sizeof S.ra_user);
+        ImGui::SetNextItemWidth(w);
+        bool enter = ImGui::InputTextWithHint("##rapass", "Password", S.ra_pass, sizeof S.ra_pass,
+                                              ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::BeginDisabled(S.ra_job != nullptr || !S.ra_user[0] || !S.ra_pass[0]);
+        if (ImGui::Button("Sign in") || enter) ra_start_sign_in(S);
+        ImGui::EndDisabled();
+    }
+    if (!S.ra_note.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, S.ra_note_bad ? C_BAD : C_DIM);
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextUnformatted(S.ra_note.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+    }
+    ImGui::Spacing();
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextColored(C_DIM, "Your password is sent to RetroAchievements once; settings.ini keeps your user name and the "
+                              "token RetroAchievements gives back, never the password. Unlocks show at the bottom of the "
+                              "picture.");
+    ImGui::PopTextWrapPos();
+}
+
 void frame(State &S)
 {
     ImGuiViewport *vp = ImGui::GetMainViewport();
@@ -1061,11 +1162,14 @@ void frame(State &S)
     ImGui::PopFont();
     ImGui::SameLine();
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(12));
-    ImGui::TextColored(C_DIM, "for PC%s%s", GENESIS_GAME_VERSION[0] ? "  " : "", GENESIS_GAME_VERSION);
+    /* the package's version (build.txt, `dkit genesis recomp package --version`); none in a dev build. Not
+       CMake's PROJECT_VERSION: v1.0-v1.3 said "for PC 0.1.0" */
+    const std::string ver = program_version();
+    ImGui::TextColored(C_DIM, "for PC%s%s", ver.empty() ? "" : "  v", ver.c_str());
     float body_h = ImGui::GetWindowHeight() - ImGui::GetCursorPosY() - px(110) - (footer_error(S) ? px(30) : 0);
     if (ImGui::BeginTabBar("tabs")) {
-        static const char *const names[] = {"Play", "Options", "Controls", "Online"};
-        for (int t = 0; t < 4; t++) {
+        static const char *const names[] = {"Play", "Options", "Controls", "Online", "Achievements"};
+        for (int t = 0; t < 5; t++) {
             ImGuiTabItemFlags fl = S.want_tab == t ? ImGuiTabItemFlags_SetSelected : 0;
             if (ImGui::BeginTabItem(names[t], nullptr, fl)) {
                 if (S.tab != t) S.cap = false;
@@ -1075,6 +1179,7 @@ void frame(State &S)
                     ImGui::BeginChild("body", ImVec2(0, body_h));
                     if (t == TAB_PLAY) play_page(S);
                     else if (t == TAB_CONTROLS) controls_page(S);
+                    else if (t == TAB_ACHIEVEMENTS) achievements_page(S);
                     else online_page(S);
                     ImGui::EndChild();
                 }
@@ -1252,6 +1357,7 @@ bool test_reached(State &S, const std::string &what)
     if (what == "seated") return S.join && js.state == RoomJoinStatus::SEATED;
     if (what == "error") return !S.error.empty();
     if (what == "idle") return !S.room && !S.join;
+    if (what == "signed") { ra_poll(S); return !S.ra_job; }   /* a sign-in answered */
     return true;
 }
 
@@ -1262,7 +1368,13 @@ void test_command(State &S, const std::string &line, std::string *shot)
     std::string cmd = line.substr(0, sp), arg = sp == std::string::npos ? "" : line.substr(sp + 1);
     std::string a1 = arg.substr(0, arg.find(' ')), a2 = arg.find(' ') == std::string::npos ? "" : arg.substr(arg.find(' ') + 1);
     if (cmd == "tab")
-        S.want_tab = a1 == "options" ? TAB_OPTIONS : a1 == "controls" ? TAB_CONTROLS : a1 == "online" ? TAB_ONLINE : TAB_PLAY;
+        S.want_tab = a1 == "options" ? TAB_OPTIONS : a1 == "controls" ? TAB_CONTROLS : a1 == "online" ? TAB_ONLINE
+                     : a1 == "achievements" ? TAB_ACHIEVEMENTS : TAB_PLAY;
+    else if (cmd == "ra_signin") {   /* ra_signin USER PASS: the page's sign-in, as typed (BR_RA_FAKE answers it) */
+        snprintf(S.ra_user, sizeof S.ra_user, "%s", a1.c_str());
+        snprintf(S.ra_pass, sizeof S.ra_pass, "%s", a2.c_str());
+        ra_start_sign_in(S);
+    } else if (cmd == "ra_signout") achievements_sign_out();
     else if (cmd == "mode") S.mode = a1 == "join";
     else if (cmd == "field") {
         if (a1 == "connection") S.connection = a2 == "ice" ? CONN_ICE : a2 == "direct" ? CONN_DIRECT : CONN_CODE;
@@ -1344,7 +1456,7 @@ void test_command(State &S, const std::string &line, std::string *shot)
         if (!known) fprintf(stderr, "[launcher] test: no option %s\n", a1.c_str());
     } else if (cmd == "rom") { snprintf(S.rom, sizeof S.rom, "%s", arg.c_str()); check_rom(S); }
     else if (cmd == "show") S.show = a1 != "0";
-    else if (cmd == "focus") S.focus = a1;
+    else if (cmd == "focus") { S.focus = a1; S.scroll_to = a1; }   /* the help, and the row in view */
     else if (cmd == "shot") *shot = arg;
     else if (cmd == "press")
         S.press = a1 == "play" ? PRESS_PLAY : a1 == "host" ? PRESS_HOST : a1 == "join" ? PRESS_JOIN : a1 == "cancel" ? PRESS_CANCEL

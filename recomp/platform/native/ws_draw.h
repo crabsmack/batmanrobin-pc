@@ -83,6 +83,7 @@ int  ws_hud_shown_kind(unsigned entry);      /* the shown table's entry (0..79):
 size_t ws_draw_save(uint8_t *buf, size_t cap);    /* buf null: the size */
 void   ws_draw_load(const uint8_t *buf);
 void   ws_draw_power_on(void);
+void   ws_draw_follow_option(void);   /* the host-sprite layer as g_opt.widescreen is now: every frame */
 
 #ifdef __cplusplus
 }

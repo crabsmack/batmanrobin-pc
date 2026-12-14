@@ -8,6 +8,8 @@
  *                      PATH, on a fixed canvas: BR_CAPTURE_W (default 400 with widescreen on at
  *                      the start, else 320) x 224, narrower pictures (the 4:3 screens in 16:9)
  *                      centred on black.
+ *   BR_CAPTURE_NOTICES=1  RetroAchievements' notices drawn into the pictures as the window shows them
+ *                      (achievements.cpp; a replay against BR_RA_FAKE's test server), timed in frames
  *   BR_WAV=PREFIX      (sound2.cpp) the sound as PREFIX.mix.wav, .music.wav and .sfx.wav; a
  *                      headless replay needs --audio-hash for it.
  *
@@ -28,6 +30,7 @@
 #include <vector>
 
 #include "capture.h"
+#include "host_sdl.h"
 #include "options.h"
 
 #ifdef _WIN32
@@ -72,6 +75,11 @@ void capture_frame(const uint32_t *fb, int stride, int w, int h)
     std::fill(s_canvas.begin(), s_canvas.end(), 0xFF000000u);
     for (int y = 0; y < hh; y++)
         memcpy(&s_canvas[(size_t)y * s_w + x0], fb + (size_t)y * stride + sx, (size_t)ww * 4);
+    static const int notices = [] {   /* BR_CAPTURE_NOTICES=1: achievements' notices drawn in (achievements.cpp) */
+        const char *e = getenv("BR_CAPTURE_NOTICES");
+        return e && *e && strcmp(e, "0") ? 1 : 0;
+    }();
+    if (notices) host_notice_into(s_canvas.data(), s_w, s_w, s_h);
     for (size_t i = 0; i < s_canvas.size(); i++) s_canvas[i] |= 0xFF000000u;
     if (fwrite(s_canvas.data(), 4, s_canvas.size(), s_pipe) != s_canvas.size()) {
         fprintf(stderr, "[capture] ffmpeg stopped taking frames\n");

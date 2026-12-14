@@ -2364,6 +2364,7 @@ static void play_frame(void);   /* R20's measurement (below ws_act) */
 /* Before the frame is drawn: the renderer's margins for this screen, the render camera, the HUD. */
 extern "C" void ws_frame_setup(void)
 {
+    ws_draw_follow_option();   /* the margins' draws: the option as it is now (auto, F10), not at power-on */
     screen_now();
     g_ws_view.gameplay = is_gameplay();
     s_planes = planes_now();
@@ -2517,11 +2518,29 @@ extern "C" void ws_frame_check(void)
    view: 40 on a wide screen, 0 otherwise. Since R20 the windows (Trigger_RunX, the a4 kill windows,
    Op2_Native's kill boxes...) widen by ws_win_left / ws_win_right, the view's own margins, which are
    this mid-level and 80 / 0 at a streamed map's ends (BR_WS_PLAY_OFF bit 2: this again) */
+/* R43 (the user, 2026-12-13, in the Freeze fight: "freeze boss lets me go outside the borders with
+   widescreen gameplay on, even with a stage that doesn't draw beyond 4:3. for stages like this we should
+   lock to 4:3"): sections whose map draws only black past the 4:3 view on a side play the gameplay mode
+   as 4:3 (no wide activation, spawns or players' area); the picture is unchanged. Measured with
+   tools/tas_sections.py run --options widescreen=16:9 --capture (each section's first 1,500 frames):
+   the margin black all the way down in $4401 (Freeze's arena) 1,482 / 477 frames of 1,505 (left /
+   right), $3401 (the Hatter's road) 1,378 / 74 of 1,378; every other section 24 (the frames before
+   it), and the lift and the cat head's arena are barred by the port already (R16, R20). By the
+   section in RAM, so every seat and replay decides alike. */
+static int locked_43(void)
+{
+    /* BR_WS_LOCK43_OFF=1: the control (tools/playtest_checks.py black-margins): no section locked, as before R43 */
+    static const bool s_off = getenv("BR_WS_LOCK43_OFF") && *getenv("BR_WS_LOCK43_OFF") == '1';
+    if (s_off) return 0;
+    uint16_t sec = m16(RAM_SECTION);
+    return sec == 0x4401u || sec == 0x3401u;
+}
+
 extern "C" int ws_act(void)
 {
     if (!g_opt.widescreen || !g_opt.widescreen_gameplay) return 0;
     screen_now();
-    return s_screen_wide ? WS_MARGIN : 0;
+    return s_screen_wide && !locked_43() ? WS_MARGIN : 0;
 }
 
 /* ---- R20: the gameplay mode's wide view, for the game's own decisions ------------------------

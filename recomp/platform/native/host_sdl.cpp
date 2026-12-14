@@ -31,6 +31,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <deque>
 #include <string>
 #include <vector>
 #include <algorithm>
@@ -807,36 +808,174 @@ static void osd_dump(const uint32_t *fb, int stride, int w, int h)
     if (s) { SDL_SaveBMP(s, path); SDL_FreeSurface(s); }
 }
 
-static bool osd_live(int w, int h) { return s_osd[0] && SDL_GetTicks64() < s_osd_until && w <= 512 && h <= 480; }
+/* the notices (host_notice: achievements.cpp's unlocks), the one showing and the queue behind it */
+struct Notice { std::string lines[3]; int n; int ms; std::vector<uint32_t> img; int iw = 0, ih = 0; };
+static std::deque<Notice> s_notices;
+static uint64_t s_notice_until;   /* SDL ticks (ms) of the front one; 0: not started */
 
-/* the box and the text into buf (512 wide): over the picture copied there, or (layer: the shaded
-   picture's, drawn over it after the chain) on a clear layer of their own, the box black at 2/3 alpha */
-static void osd_paint(uint32_t *buf, int w, int h, bool layer)
+void host_notice(const char *const *lines, int n, int ms)
 {
-    int n = (int)strlen(s_osd), tw = n * 8, x0 = (w - tw) / 2, y0 = 8;
-    for (int y = y0 - 3; y < y0 + 11; y++)
+    Notice t;
+    t.n = n < 0 ? 0 : n > 3 ? 3 : n;
+    t.ms = ms;
+    for (int i = 0; i < t.n; i++) {   /* the font's ASCII: a UTF-8 sequence becomes one '?' */
+        for (const unsigned char *p = (const unsigned char *)(lines[i] ? lines[i] : ""); *p; p++) {
+            if (*p >= 0x80 && (*p & 0xC0) == 0x80) continue;
+            t.lines[i] += (*p >= 0x20 && *p <= 0x7E) ? (char)*p : '?';
+        }
+    }
+    if (s_notices.size() < 16) s_notices.push_back(t);
+    s_osd_new = 1;
+}
+
+/* ... with an image at its left (ARGB, iw x ih game pixels: an achievement's badge, achievements.cpp) */
+void host_notice_image(const char *const *lines, int n, int ms, const uint32_t *argb, int iw, int ih)
+{
+    host_notice(lines, n, ms);
+    if (!argb || iw <= 0 || ih <= 0 || iw > 64 || ih > 64 || s_notices.empty()) return;
+    Notice &t = s_notices.back();
+    t.img.assign(argb, argb + (size_t)iw * ih);
+    t.iw = iw;
+    t.ih = ih;
+}
+
+static bool notice_live(int w, int h)
+{
+    if (w > 512 || h > 480) return false;
+    uint64_t now = SDL_GetTicks64();
+    while (!s_notices.empty()) {
+        if (!s_notice_until) s_notice_until = now + (uint64_t)s_notices.front().ms;
+        if (now < s_notice_until) return true;
+        s_notices.pop_front();
+        s_notice_until = 0;
+    }
+    return false;
+}
+
+static bool osd_live(int w, int h) { return s_osd[0] && SDL_GetTicks64() < s_osd_until && w <= 512 && h <= 480; }
+static bool osd_any(int w, int h)
+{
+    bool a = osd_live(w, h), b = notice_live(w, h);
+    return a || b;
+}
+
+/* one box of text lines from y0 (the first line's top): 2/3 black, white 8x8 text, each line centred;
+   a line wider than the picture is cut */
+static void osd_box(uint32_t *buf, int w, int h, bool layer, const std::string *lines, int n, int y0)
+{
+    int cols = w / 8 - 2, tw = 0;
+    for (int l = 0; l < n; l++) tw = std::max(tw, std::min((int)lines[l].size(), cols) * 8);
+    int x0 = (w - tw) / 2;
+    for (int y = y0 - 3; y < y0 + 10 * n + 1; y++)
         for (int x = x0 - 4; x < x0 + tw + 3; x++) {
             if (x < 0 || x >= w || y < 0 || y >= h) continue;
             uint32_t p = buf[y * 512 + x];   /* 2/3 black over the picture */
             buf[y * 512 + x] = layer ? 0xAA000000u
                                      : (p & 0xFF000000u) | ((p >> 16 & 0xFF) / 3) << 16 | ((p >> 8 & 0xFF) / 3) << 8 | (p & 0xFF) / 3;
         }
-    for (int i = 0; i < n; i++) {
-        unsigned char c = (unsigned char)s_osd[i];
-        if (c < 0x20 || c > 0x7E) continue;
-        for (int y = 0; y < 8; y++)
-            for (int x = 0; x < 8; x++)
-                if (k_osd_font[c - 0x20][y] >> x & 1) {
-                    int px = x0 + i * 8 + x, py = y0 + y;
-                    if (px >= 0 && px < w && py < h) buf[py * 512 + px] = 0xFFFFFFFFu;
-                }
+    for (int l = 0; l < n; l++) {
+        int len = std::min((int)lines[l].size(), cols), lx = (w - len * 8) / 2, ly = y0 + 10 * l;
+        for (int i = 0; i < len; i++) {
+            unsigned char c = (unsigned char)lines[l][(size_t)i];
+            if (c < 0x20 || c > 0x7E) continue;
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 8; x++)
+                    if (k_osd_font[c - 0x20][y] >> x & 1) {
+                        int px = lx + i * 8 + x, py = ly + y;
+                        if (px >= 0 && px < w && py >= 0 && py < h) buf[py * 512 + px] = 0xFFFFFFFFu;
+                    }
+        }
     }
+}
+
+struct Notice;
+static void notice_box(uint32_t *buf, int w, int h, bool layer, const Notice &t);
+
+/* BR_CAPTURE_NOTICES (capture.cpp, a headless replay's video): the notices drawn into the captured picture
+   (buf, stride px) as the window draws them, each for its ms in frames of 60 Hz, not wall time */
+void host_notice_into(uint32_t *buf, int stride, int w, int h)
+{
+    static int left = -1;   /* frames the front notice has left; -1: not started */
+    while (!s_notices.empty()) {
+        if (left < 0) left = s_notices.front().ms * 60 / 1000;
+        if (left > 0) break;
+        s_notices.pop_front();
+        left = -1;
+    }
+    if (s_notices.empty() || w > 512 || h > 480) return;
+    static uint32_t tmp[480 * 512];
+    for (int y = 0; y < h; y++) memcpy(tmp + y * 512, buf + (size_t)y * stride, (size_t)w * 4);
+    notice_box(tmp, w, h, false, s_notices.front());
+    for (int y = 0; y < h; y++) memcpy(buf + (size_t)y * stride, tmp + y * 512, (size_t)w * 4);
+    left--;
+}
+
+/* a notice's box: its image (if any) at the left, the lines centred in the rest, the box at the bottom of the
+   picture (buf 512 wide, as osd_box) */
+static void notice_box(uint32_t *buf, int w, int h, bool layer, const Notice &t)
+{
+    if (t.img.empty()) {
+        osd_box(buf, w, h, layer, t.lines, t.n, h - 8 - 10 * t.n);
+        return;
+    }
+    int cols = (w - t.iw - 6) / 8 - 2, tw = 0;
+    for (int l = 0; l < t.n; l++) tw = std::max(tw, std::min((int)t.lines[l].size(), cols) * 8);
+    int bw = t.iw + 6 + tw, bh = std::max(t.ih, 10 * t.n - 2) + 6;
+    int x0 = (w - bw) / 2, y0 = h - 8 - bh;
+    for (int y = y0; y < y0 + bh; y++)   /* the box: 2/3 black over the picture */
+        for (int x = x0 - 1; x < x0 + bw + 1; x++) {
+            if (x < 0 || x >= w || y < 0 || y >= h) continue;
+            uint32_t p = buf[y * 512 + x];
+            buf[y * 512 + x] = layer ? 0xAA000000u
+                                     : (p & 0xFF000000u) | ((p >> 16 & 0xFF) / 3) << 16 | ((p >> 8 & 0xFF) / 3) << 8 | (p & 0xFF) / 3;
+        }
+    int ix = x0 + 3, iy = y0 + (bh - t.ih) / 2;   /* the image, alpha-blended over the box */
+    for (int y = 0; y < t.ih; y++)
+        for (int x = 0; x < t.iw; x++) {
+            int px = ix + x, py = iy + y;
+            if (px < 0 || px >= w || py < 0 || py >= h) continue;
+            uint32_t s = t.img[(size_t)y * t.iw + x], a = s >> 24;
+            if (!a) continue;
+            uint32_t d = buf[py * 512 + px];
+            if (layer && !(d >> 24)) d = 0;
+            uint32_t r = ((s >> 16 & 0xFF) * a + (d >> 16 & 0xFF) * (255 - a)) / 255;
+            uint32_t g = ((s >> 8 & 0xFF) * a + (d >> 8 & 0xFF) * (255 - a)) / 255;
+            uint32_t b = ((s & 0xFF) * a + (d & 0xFF) * (255 - a)) / 255;
+            uint32_t oa = layer ? std::max(a, d >> 24) : (d >> 24);
+            buf[py * 512 + px] = oa << 24 | r << 16 | g << 8 | b;
+        }
+    int tx0 = ix + t.iw + 3, ty0 = y0 + (bh - (10 * t.n - 2)) / 2;   /* the lines, centred in the rest */
+    for (int l = 0; l < t.n; l++) {
+        int len = std::min((int)t.lines[l].size(), cols), lx = tx0 + (tw - len * 8) / 2, ly = ty0 + 10 * l;
+        for (int i = 0; i < len; i++) {
+            unsigned char c = (unsigned char)t.lines[l][(size_t)i];
+            if (c < 0x20 || c > 0x7E) continue;
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 8; x++)
+                    if (k_osd_font[c - 0x20][y] >> x & 1) {
+                        int px = lx + i * 8 + x, py = ly + y;
+                        if (px >= 0 && px < w && py >= 0 && py < h) buf[py * 512 + px] = 0xFFFFFFFFu;
+                    }
+        }
+    }
+}
+
+/* the boxes and the text into buf (512 wide): over the picture copied there, or (layer: the shaded
+   picture's, drawn over it after the chain) on a clear layer of their own, the box black at 2/3 alpha.
+   The hotkeys' message at the top, a notice at the bottom. */
+static void osd_paint(uint32_t *buf, int w, int h, bool layer)
+{
+    if (osd_live(w, h)) {
+        std::string l = s_osd;
+        osd_box(buf, w, h, layer, &l, 1, 8);
+    }
+    if (notice_live(w, h)) notice_box(buf, w, h, layer, s_notices.front());
 }
 
 static const uint32_t *osd_overlay(const uint32_t *fb, int *stride, int w, int h)
 {
     static uint32_t buf[480 * 512];   /* the texture's size */
-    if (!osd_live(w, h)) return fb;
+    if (!osd_any(w, h)) return fb;
     for (int y = 0; y < h; y++) memcpy(buf + y * 512, fb + y * *stride, (size_t)w * 4);
     osd_paint(buf, w, h, false);
     *stride = 512;
@@ -847,7 +986,7 @@ static const uint32_t *osd_overlay(const uint32_t *fb, int *stride, int w, int h
 static bool osd_layer(int w, int h)
 {
     static uint32_t buf[480 * 512];
-    if (!s_osd_tex || !osd_live(w, h)) return false;
+    if (!s_osd_tex || !osd_any(w, h)) return false;
     memset(buf, 0, sizeof buf);
     osd_paint(buf, w, h, true);
     SDL_Rect src = { 0, 0, w, h };

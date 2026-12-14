@@ -451,6 +451,44 @@ static int lerp_wrap(int p, int c, double a, int mod, int *moved)
     return (((c - back) % mod) + mod) % mod;
 }
 
+/* R44 (the user's playtest, 2026-12-13: the spotted room, card hall, lab and tube backgrounds flickered at
+   240 Hz, and "high FPS off disables the flickering"): the game keeps these floors' per-line H-scroll in
+   one pattern period (Stage3_SpottedRoomScroll's slide wrapped to +-40 px, Stage3_CardHallFloorScroll's
+   view x wrapped to one $60-px checker, each spread or scaled per line). The frame a line wraps, its step
+   is a period less a few pixels the other way, under SNAP_SCROLL, so the frames in between slid it
+   backwards nearly a period and R_k put it forward again: a flicker 60 Hz never shows. A line's step
+   that turns against its last step and is over 3x it (and at least WRAP_MIN px) is a wrap: that frame
+   the line is drawn as R_k (held, as a cut). Per plane and line, from the last frame pair's steps; the
+   wobble's turns (a step shrinking through 0) never qualify. HF_WRAP_OFF=1: interpolated as before (the
+   negative control); the counts go to stderr at exit. */
+#define WRAP_MIN 6
+static int16_t s_hd_prev[2][MAX_LINES], s_hd_cur[2][MAX_LINES];
+static int16_t s_vd_prev[GVDP_VSRAM_ENTRIES][MAX_LINES], s_vd_cur[GVDP_VSRAM_ENTRIES][MAX_LINES];   /* the V-scroll's */
+static uint64_t s_hd_frame = ~0ull, s_hd_counted = ~0ull;
+static unsigned long long c_wrap_lines, c_wrap_frames;
+
+static int wrap_off(void)
+{
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("HF_WRAP_OFF"); v = e && *e == '1'; }
+    return v;
+}
+
+static int step_of(int p, int c, int mod) { return (((c - p) % mod) + mod + mod / 2) % mod - mod / 2; }
+
+static int is_wrap(int d, int dp)
+{
+    if (!d || !dp || (d > 0) == (dp > 0)) return 0;
+    int ad = d < 0 ? -d : d, ap = dp < 0 ? -dp : dp;
+    return ad >= WRAP_MIN && ad > 3 * ap;
+}
+
+static void wrap_report(void)
+{
+    fprintf(stderr, "[hf] scroll wraps: %llu lines in %llu frames %s\n", c_wrap_lines, c_wrap_frames,
+            wrap_off() ? "interpolated (HF_WRAP_OFF=1)" : "held at R_k");
+}
+
 /* The host's writes during the display (c.vd) are made for R_k's lines: widescreen's centre
    reclaim (widescreen.cpp centre_reclaim / restream) gives a streamed margin cell the game's word
    on the lines whose 4:3 view shows that cell's name table row, and the view's word back after.
@@ -654,6 +692,24 @@ static int draw(const Cap &c, const Cap *p, double alpha, uint32_t *fb, int stri
     static std::vector<uint32_t> vd_order;
     static std::vector<int> vd_at;
     vd_rekey(c, p, alpha, vd_order, vd_at);   /* moved with their name table rows (above) */
+    if (c.frame != s_hd_frame) {   /* R44: the last pair's steps become the previous */
+        static int reg_once;
+        if (!reg_once) { reg_once = 1; atexit(wrap_report); }
+        int consecutive = s_hd_frame != ~0ull && s_hd_frame + 1 == c.frame;
+        for (int pl = 0; pl < 2; pl++)
+            for (int i = 0; i < MAX_LINES; i++) {
+                s_hd_prev[pl][i] = consecutive ? s_hd_cur[pl][i] : 0;
+                s_hd_cur[pl][i] = 0;
+            }
+        for (int e = 0; e < GVDP_VSRAM_ENTRIES; e++)
+            for (int i = 0; i < MAX_LINES; i++) {
+                s_vd_prev[e][i] = consecutive ? s_vd_cur[e][i] : 0;
+                s_vd_cur[e][i] = 0;
+            }
+        s_hd_frame = c.frame;
+    }
+    const int count_wraps = p && s_hd_counted != c.frame;   /* the drawn pair, not the selftest's unmoved draw */
+    int wrapped_here = 0;
     for (int line = 0; line < c.lines; line++) {
         const LineRec &cl = c.line[line];
         for (; di < vd_order.size() && vd_at[di] <= line; di++) {
@@ -686,13 +742,35 @@ static int draw(const Cap &c, const Cap *p, double alpha, uint32_t *fb, int stri
             int wpx = plane_px(cl.reg[16]), hpx = plane_px(cl.reg[16] >> 4);
             int m = 0;
             int pa = pl.hs[0], pbv = pl.hs[1];
-            int na = lerp_wrap(pa & 0x3FF, ca & 0x3FF, alpha, wpx, &m);
-            int nb = lerp_wrap(pbv & 0x3FF, cb & 0x3FF, alpha, wpx, &m);
+            int ma = 0, mb = 0;
+            int na = lerp_wrap(pa & 0x3FF, ca & 0x3FF, alpha, wpx, &ma);
+            int nb = lerp_wrap(pbv & 0x3FF, cb & 0x3FF, alpha, wpx, &mb);
+            if (line < MAX_LINES) {   /* R44: a line the game wrapped is held at R_k */
+                int da = step_of(pa & 0x3FF, ca & 0x3FF, wpx), db = step_of(pbv & 0x3FF, cb & 0x3FF, wpx);
+                int wa = is_wrap(da, s_hd_prev[0][line]), wb = is_wrap(db, s_hd_prev[1][line]);
+                s_hd_cur[0][line] = (int16_t)da;
+                s_hd_cur[1][line] = (int16_t)db;
+                if ((wa || wb) && count_wraps) { c_wrap_lines++; wrapped_here = 1; }
+                if (!wrap_off()) {
+                    if (wa) { na = ca & 0x3FF; ma = 0; }
+                    if (wb) { nb = cb & 0x3FF; mb = 0; }
+                }
+            }
+            m = ma | mb;
             put16(v->vram, hb + (uint32_t)hi * 4, m ? na : ca);
             put16(v->vram, hb + (uint32_t)hi * 4 + 2, m ? nb : cb);
             int mv = 0;
             for (int i = 0; i < ncols; i++) {
-                int x = lerp_wrap(pl.vsram[i] & 0x3FF, cl.vsram[i] & 0x3FF, alpha, hpx, &mv);
+                int mi = 0;
+                int x = lerp_wrap(pl.vsram[i] & 0x3FF, cl.vsram[i] & 0x3FF, alpha, hpx, &mi);
+                if (line < MAX_LINES) {   /* R44: the V-scroll the game wrapped, held at R_k */
+                    int dv = step_of(pl.vsram[i] & 0x3FF, cl.vsram[i] & 0x3FF, hpx);
+                    int wv = is_wrap(dv, s_vd_prev[i][line]);
+                    s_vd_cur[i][line] = (int16_t)dv;
+                    if (wv && count_wraps) { c_wrap_lines++; wrapped_here = 1; }
+                    if (wv && !wrap_off()) { x = cl.vsram[i] & 0x3FF; mi = 0; }
+                }
+                mv |= mi;
                 if (x != (cl.vsram[i] & 0x3FF)) v->vsram[i] = (uint16_t)x;
                 moving |= (pl.vsram[i] & 0x3FF) != (cl.vsram[i] & 0x3FF);
             }
@@ -742,6 +820,10 @@ static int draw(const Cap &c, const Cap *p, double alpha, uint32_t *fb, int stri
         if (ref && line + 1 < c.lines)
             in_sync = !memcmp(v->spr_edge, c.line[line + 1].spr_edge, sizeof v->spr_edge) &&
                       v->spr_mask_carry == c.line[line + 1].spr_mask_carry;
+    }
+    if (count_wraps) {
+        s_hd_counted = c.frame;
+        if (wrapped_here) c_wrap_frames++;
     }
     enh_sat_end();
     if (host_set) spr_host_redraw();

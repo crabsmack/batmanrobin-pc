@@ -4832,3 +4832,72 @@ X-Men 2's approved phase 7 cut to two players.
 - **Known, not fixed:** a rollback's load drops the high_fps interpolator's previous frame
   (machine_after_load's hf_invalidate), so the first live frame after one has no frames in between.
   Rare under `mid` (0-1 rollbacks a session); under `bad` one plain frame per rollback.
+
+## Achievements: RetroAchievements in casual mode (kit 0.16.0's expectation, 2026-12-13)
+
+The user, 2026-12-13: "do the kit upgrade, including retro achievements". The kit expects it of every
+game (0.16.0; the user, 2026-12-08: "add retroachivements as an expectation for everything"), built
+from X-Men 2's (playbook/porting.md "RetroAchievements in casual mode"). RetroAchievements opened
+casual mode to recomp and decomp ports with no approval: casual (softcore) unlocks only, never
+hardcore; the original game's set as it is; and a User-Agent naming the program. X-Men 2's rulings
+carried: achievements stay on under every option, quick save and rewind (casual allows them;
+enforcing options would only matter for hardcore); online seats each with their own login, nothing
+matched; the User-Agent named after the public repository: `batmanrobin-pc/<version> (<system>)
+rcheevos/12.5`.
+
+- **The set:** RetroAchievements knows this cartridge's MD5 `5b1bcb3793262d2d0282b49e0c2ee053` (the
+  plain USA dump, SHA-1 `1da4b3fc...`) as game 168 (one `dorequest.php?r=gameid` request,
+  2026-12-13; its web page sits behind a Cloudflare challenge, so the title and the set's size were
+  not read). The runner hashes the plain image it holds (`achievements_rom(g_rom)` after rom_check),
+  so a dump in any form (SMD/MGD interleave, a copier header) finds the same set; an emulator would
+  hash the file as given.
+- **The client:** rcheevos v12.5.0's rc_client, vendored (MIT,
+  `recomp/platform/native/external/rcheevos`, its README lists what was left out), in a static library
+  of its own (native.cmake `br_rcheevos`). `achievements.cpp` and `http.cpp` are X-Men 2's with the
+  game's names moved to `achievements_game.h` (the program's name, the env prefix, the ini's name, the
+  RAM image's source), the same split as online_game.h: written so the kit can carry the pair as a
+  template. Hardcore, encore and unofficial are off on every client before anything is sent.
+- **Not an option.** It reads the game and never writes it: no `g_opt`, digest, seal or netplay
+  version change. settings.ini `[achievements] enabled, user, token`; the launcher's Achievements tab
+  signs in (the password sent once, from a thread of its own; the token kept, never the password) and
+  out. Played runs only: a headless run never signs in unless `BR_RA_FAKE` is set.
+- **What the conditions read.** RetroAchievements addresses work RAM as $0000-$FFFF in Genesis Plus GX's
+  work_ram layout, each 16-bit word in host order, so the 68000's byte A is RA's A^1. The port reads
+  the exporter's 68000 image (game/runtime/arena.cpp `dk_arena_image`, step 1 of the sync rows) at A^1,
+  once per frame at the first read. $10000- (cartridge RAM) reads nothing: the cartridge has none.
+- **When:** after each frame's logic, every frame shown: runner.cpp play() after `nm_run_frame` (a
+  rewind step's frame too, before rewind keeps the state), main_np_tick's shown ticks (a rollback's
+  replay is not evaluated, as RetroArch's netplay), and the headless loop (BR_RA_FAKE only; refused with
+  --branch-plan). Requests go out on threads (WinHTTP; Linux libcurl by dlopen, so the package needs
+  nothing new); answers are handed to rc_client on the game's thread at the next frame. At exit up to
+  3 s for unlocks in flight, then `[achievements] counters {...}`.
+- **Quick saves and rewind** carry rc_client's serialized progress: with each slot, and with each ring
+  entry as XOR runs against the next (rewind.cpp `encode_blob`), so a load or a rewind step puts the hit
+  counts back with the state.
+- **On screen:** host_sdl.cpp `host_notice`, up to three lines at the bottom of the picture, queued,
+  drawn at present time like the hotkey messages (never in the game's frame, screenshots or hashes).
+- **Checked** (`uv run tools/achievecheck.py`, ~4 min, 22 checks; 22/22 at this commit): a test server
+  (`BR_RA_FAKE=DIR` answers each request from DIR/<r>.json, logs them with secrets masked) and a set on
+  g_SectionId ($FFF602: 0, then $1100 from runner frame 401 of the TAS, stage 1's play): the high byte
+  (RA $F603, 8-bit) and the word (16-bit at $F602) unlock at 401, anchored by the exporter's own RAM dump
+  (DKIT_SYNC_DUMP: $11 $00 at 401, not at 400); the low byte read as the high one (RA $F602) never: the
+  byte-order control, and `BR_RA_LAYOUT_PLANT=1` (the 68000's own order) makes exactly it unlock at 401
+  and the other two never, so the control is seen to catch a wrong layout. 5 hits unlock at 405 plain,
+  through a quick save (402) and load (404), and through a 2-frame rewind at 404, while without the
+  progress put back (`BR_RA_SKIP_RESTORE=1`) at 403 both times. Awards all `h=0`, hardcore 0 in the
+  counters, the hash the cartridge's MD5, the User-Agent `batmanrobin-pc/dev (Windows 11) rcheevos/12.5`,
+  the token never in a request log; the launcher's sign-in (`ra_signin`) writes user and token to
+  settings.ini and the password nowhere. Online: tools/netplay.py's street from power-on, both seats
+  signed in (`BR_RA_USER`/`BR_RA_TOKEN`) over `bad` (120 ms, 10% loss): 112 and 117 rollbacks, 0
+  desyncs, both unlocking at ticks 919/923. A played run (dummy video, BR_PLAY_SCRIPT, BR_OSD_DUMP)
+  unlocks at 401/405 and draws the notices. Linux (Ubuntu 24.04, `tools/linux_native.py`): the same
+  unlock frames, and HTTPS through libcurl (`BR_HTTP_SELFTEST=https://api.github.com/`: 200, as
+  `batmanrobin-pc/dev (Linux; Ubuntu 24.04.5 LTS) rcheevos/12.5`; on Windows through WinHTTP, 200).
+- **The version in the User-Agent** is build.txt's beside the program ("v1.4 <commit>" -> 1.4), "dev"
+  without one. The kit's package doesn't write build.txt yet (X-Men 2's own packager does); until it
+  does, a package's User-Agent says `dev`. The launcher's "for PC 0.1.0" (CMake's PROJECT_VERSION,
+  never a release's) is the same gap: v1.0-v1.3's launchers all say 0.1.0.
+- **Not checked:** the real set (game 168) and real unlocks, which need the user's account: signed in on
+  the launcher, a played session's notices on a live display. Never let a TAS or a harness run award a
+  real account: the checks use the test server only. Badge pictures (text only), leaderboards
+  (hardcore's), rich presence (sent as rc_client does).

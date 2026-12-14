@@ -38,7 +38,7 @@
 #endif
 
 NativeOptions g_opt = {
-    /* widescreen */ 0, /* widescreen_gameplay */ 0, /* high_fps */ 0, /* unlimited_sprites */ 0,
+    /* widescreen */ 0, /* widescreen_gameplay */ 0, /* high_fps */ 0, /* unlimited_sprites */ 1,
     /* music_voices */ 1, /* fm_ladder */ 1, /* fm_filter */ 0, /* weapon_level */ 0, /* start_section */ 0,
     /* lives */ 0, /* weapon_loss */ 0,
 };
@@ -54,18 +54,21 @@ struct OptDef {
 static OptDef s_defs[] = {
     /* R36 (the user, 2026-11-30: "take a look at x-men: we should use similar auto settings or default
        settings"): auto, X-Men 2's default since 2026-10-30, read when the window opens
-       (options_detect_display); no window or no answer: off. auto never picks 16:9-gameplay, which
-       changes the game. */
+       (options_detect_display); no window or no answer: off. R42 (the user, 2026-12-13: "can we make no
+       sprite limits on by default, and wide gameplay (if a widescreen display)?"): auto on a wide display
+       is 16:9-gameplay, which changes the game (online, the host's is sealed for both: options_online). */
     { "widescreen", { "auto", "0", "16:9", "16:9-gameplay", nullptr }, "0",
       "the 16:9 view (R4, R5, R23): 16:9 = the game plays exactly as in 4:3; 16:9-gameplay = objects "
       "activate across the wide view and the players' area widens (R4's second mode, R20); 0 = 4:3; "
-      "auto = 16:9 on a display wider than 3:2 (16:10, 16:9, ultrawide), else 4:3 (R36)", "auto" },
+      "auto = 16:9-gameplay on a display wider than 3:2 (16:10, 16:9, ultrawide), else 4:3 (R36, R42)", "auto" },
     { "high_fps", { "auto", "0", "120", "144", "165", "240", nullptr }, "0",
       "the display rate in Hz with frames interpolated toward each logic frame (R3), 0 = off; any 61-1000; "
       "auto = the display's own rate when it is over 60 Hz (and the next display's when the window moves), "
       "else off (R36)", "auto" },
-    { "unlimited_sprites", { "0", "1", nullptr }, "0",
-      "no per-line sprite limits and no 80-entry cap on the game's sprite list (R10)", "0" },
+    /* R42: on by default (the user, 2026-12-13) */
+    { "unlimited_sprites", { "1", "0", nullptr }, "0",
+      "no per-line sprite limits and no 80-entry cap on the game's sprite list (R10; on by default, R42); "
+      "0 = the cartridge's flicker", "1" },
     { "music_voices", { "1", "0", nullptr }, "0",
       "the music on sound chips of its own, so no sound effect takes its notes (R13, R14); 0 = one set of "
       "chips, as the cartridge", "1" },
@@ -211,12 +214,16 @@ static void read_ini(void)
 }
 
 static int s_auto_hz, s_auto_wide;   /* what auto means on this display (0 until a window has looked) */
+static int s_online;           /* 1 in an online session (options_online) */
+static int s_sealed_gameplay;  /* ... and the host's 16:9-gameplay, sealed for every seat */
 
 static void apply(void)
 {
     const std::string &ws = find("widescreen")->value, &hf = find("high_fps")->value;
     g_opt.widescreen = ws == "auto" ? s_auto_wide : ws != "0";
-    g_opt.widescreen_gameplay = ws == "16:9-gameplay";
+    /* R42: auto on a wide display plays 16:9-gameplay. Online the game's is the host's sealed value,
+       whatever this seat's display says (a seat's own auto must never change the game it shares) */
+    g_opt.widescreen_gameplay = s_online ? s_sealed_gameplay : (ws == "16:9-gameplay" || (ws == "auto" && s_auto_wide));
     g_opt.high_fps = hf == "auto" ? s_auto_hz : atoi(hf.c_str());
     const std::string &l = find("lives")->value;
     g_opt.lives = l == "inf" ? -1 : atoi(l.c_str());
@@ -255,7 +262,7 @@ static std::string effective(const OptDef &d)
 {
     if (d.value != "auto") return d.value;
     if (!strcmp(d.name, "high_fps")) return std::to_string(g_opt.high_fps);
-    if (!strcmp(d.name, "widescreen")) return g_opt.widescreen ? "16:9" : "0";
+    if (!strcmp(d.name, "widescreen")) return g_opt.widescreen_gameplay ? "16:9-gameplay" : g_opt.widescreen ? "16:9" : "0";
     return d.value;
 }
 
@@ -330,9 +337,6 @@ void options_toggle_high_fps(void)
    seal). The picture's and the sound's stay each player's own. widescreen is both: its 16:9-gameplay
    value changes the game, so it is sealed as `gameplay` (1: everyone plays it, F10 refused; 0: a seat's
    own 16:9-gameplay becomes the presentation 16:9, and F10 steps 0 <-> 16:9 only). */
-static int s_online;    /* 1 in an online session */
-static int s_sealed_gameplay;
-
 static const char *const k_game_options[] = { "lives", "weapon_level", "start_stage", "weapon_loss" };
 
 std::string options_game_text(void)
@@ -372,7 +376,7 @@ void options_online(int gameplay)
     s_sealed_gameplay = gameplay;
     std::string &w = find("widescreen")->value;
     if (gameplay) w = "16:9-gameplay";
-    else if (w == "16:9-gameplay") w = "16:9";
+    else if (w == "16:9-gameplay") w = "16:9";   /* auto stays auto: presentation only online (apply) */
     apply();
 }
 
