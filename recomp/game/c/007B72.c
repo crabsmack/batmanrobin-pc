@@ -132,6 +132,7 @@ static Walk s_walk;
  * columns. The table, the counts and every register stay the original's: a margin piece never
  * enters w.piece (so the self-check below still compares the 4:3 pieces), only ws_draw's list. */
 static bool s_ws_on;
+static bool s_snow_on;   /* the game-over flakes are being named this walk (widescreen.cpp) */
 static constexpr int WS_X_MIN = -112, WS_X_END = 400;   /* screen x a margin piece may start at */
 
 /* the art block a non-resident culled frame would be loaded from (Spr_QueueArtDMA's layout: word
@@ -205,6 +206,8 @@ static void walk_node(Walk &w, int16_t nx, int16_t ny, uint16_t attr, uint32_t f
     unsigned count = (unsigned)(uint16_t)list[0] + 1;
     const SprPiece *p = (const SprPiece *)(list + 1);
     uint16_t x = (uint16_t)(nx + w.off_x), y = (uint16_t)(ny + w.off_y);
+    /* the game-over side flakes in plain 16:9 (widescreen.cpp): their margin pieces drawn moved */
+    int snow_dx = s_snow_on ? ws_snow_node(entry, hn && !culled ? hn->owner : 0u) : 0;
     int n_table = 0, n_margin = 0, x0 = 9999, x1 = -9999, y0 = 9999, y1 = -9999;
     for (unsigned i = 0; i < count; i++, p++) {
         uint16_t oy = (attr & SPR_ATTR_VFLIP) ? (uint16_t)(int16_t)p->y_vflip : (uint16_t)(int16_t)p->y;
@@ -223,10 +226,20 @@ static void walk_node(Walk &w, int16_t nx, int16_t ny, uint16_t attr, uint32_t f
             y1 = ey > y1 ? ey : y1;
         }
         if (culled || px >= SAT_MAX_X) {
-            if (s_ws_on && ws_piece(px, py, p, attr, d, frame->art))
+            if (s_snow_on && d)
+                ws_snow_piece(-1, (int16_t)x, (int16_t)y, (uint16_t)(px + SAT_BIAS), (uint16_t)(py + SAT_BIAS),
+                              (uint8_t)((uint16_t)p->size >> 8),
+                              (uint16_t)(*(const u16 *)((const u8 *)d->tiles + (uint8_t)p->tile_slot) +
+                                         ((attr & 0xFF00u) | (uint8_t)p->tile_add)));
+            if (s_ws_on && ws_piece((uint16_t)(px + snow_dx), py, p, attr, d, frame->art))
                 n_margin++;
             continue;
         }
+        if (s_snow_on)
+            ws_snow_piece((int)w.n, (int16_t)x, (int16_t)y, (uint16_t)(px + SAT_BIAS), (uint16_t)(py + SAT_BIAS),
+                          (uint8_t)((uint16_t)p->size >> 8),
+                          (uint16_t)(*(const u16 *)((const u8 *)d->tiles + (uint8_t)p->tile_slot) +
+                                     ((attr & 0xFF00u) | (uint8_t)p->tile_add)));
         n_table++;
         if (w.n < WALK_PIECES) {
             const u16 *tile = (const u16 *)((const u8 *)d->tiles + (uint8_t)p->tile_slot);
@@ -361,9 +374,15 @@ static void native_table(uint16_t start, uint16_t sat)
     s_ws_on = ws_draw_on() != 0;                      /* R11: the margin pieces of this table */
     if (s_ws_on)
         ws_draw_begin();
+    s_snow_on = ws_snow_walk_begin() != 0;
     bool readable = walk_list(w);
     if (s_ws_on)
         ws_draw_walk_end();
+    {
+        unsigned first0 = (uint8_t)start, done0 = (uint8_t)g_SprCountLo;
+        ws_snow_walk_end(first0, (int8_t)(uint8_t)start < SPR_MAX_SPRITES ? done0 - first0 : 0);
+    }
+    s_snow_on = false;
     if (!readable) {   /* the original's table stands (list_link_ok); nothing on the host this frame */
         static unsigned long long unreadable;
         if (unreadable++ < 3)

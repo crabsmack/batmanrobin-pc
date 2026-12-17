@@ -71,6 +71,8 @@ typedef struct EnhWs {
     uint64_t sprites_lost;   /* sprite entries in the wide view outside the VDP's 9-bit x */
     uint64_t hud_misplaced;   /* gameplay frames with a HUD sprite not pinned to its screen edge */
     uint64_t bars_unneeded;   /* gameplay frames with a bar where the map shows 400 px or more (R16) */
+    uint64_t balloon_cells_hidden;   /* the Joker balloon's plane-A cells a wide line would show on another lap of the plane (balloon_unwrap) */
+    uint64_t margin_cells_stale;   /* streamed margin cells blanked: their tile's art changed since the 4:3 view last showed it as the map's (stale_word) */
     uint64_t game_cells_off_map;   /* game-drawn margin cells (its slack block) not checked: the game draws no map
                                       on that row (check_plane, the beam ship $2401) */
     uint64_t barred_frames;   /* wide gameplay frames whose margins are bars end to end, both sides: nothing

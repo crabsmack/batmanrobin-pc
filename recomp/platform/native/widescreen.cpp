@@ -1295,13 +1295,24 @@ static int hud_move(int side, int m)
     }
 }
 
+/* the HUD item's x move with its game x: a pinned item keeps off a 9-bit 0 as every moved sprite does
+   (sprite_move): player 2's panel has a piece at VDP x 472 that +40 put on $200, masking every later
+   sprite on its lines (playtest 2026-12-16 item 5: player 2's score and health bar gone, the sprites
+   behind them on y 8-32). One px back toward where it was. */
+static int hud_move_x(int side, uint16_t x, int m)
+{
+    int d = hud_move(side, m);
+    if (d && (x & 0x1FF) && !((x + d) & 0x1FF)) d += d < 0 ? 1 : -1;
+    return d;
+}
+
 /* A sprite's move for the frame (VDP x word `x`, HUD item `side`): the HUD pinned (hud_move), the
    cover to the wide view's left edge, the rest with the render camera; a sprite at the VDP's x 0
    stays (it masks the line: the hardware rule, kept). The VDP table's sprites (shift_vram) and the
    host table's (host_view) alike. */
 static int sprite_move(int side, uint16_t x, int m, int shift)
 {
-    if (side) return hud_move(side, m);
+    if (side) return hud_move_x(side, x, m);
     if (!(x & 0x1FF)) return 0;
     int d = -shift;
     /* nor does a moved sprite land on x 0 (9 bits: 0 or $200): it would mask the rest of its lines,
@@ -1425,13 +1436,204 @@ static const bool s_mirror = getenv("BR_WS_HOST_MIRROR") && *getenv("BR_WS_HOST_
 static SprHostPiece s_mirror_pc[80];
 static uint16_t s_mirror_twin[80];
 static unsigned s_nmirror;
+static unsigned s_nghost;   /* the game-over snow's deleted flakes after the host table (spr_host extras) */
+
+/* ---- the game-over snow in plain 16:9, drawn only (the user's ruling, 2026-12-17) -------------
+   The director (Scr2_0494EA) forks a flake at the top of the screen (screen x 10..310) or at the
+   right side (screen x 330, $49544), and the skyline scrolls right, so every flake drifts left. In
+   16:9-gameplay the side flakes start past the wide view's right edge (0058D4.c, R20's ws_place_x)
+   and the kill windows are the wide view's. Plain 16:9 must keep the game's state the cartridge's
+   (online, each player picks 4:3 or 16:9 for themselves), so here the host draws what the gameplay
+   mode shows: each side flake 40 px right of where the game has it, and a flake the game deletes
+   at its 4:3 window's left edge keeps moving on the screen until it leaves the wide view. The
+   flakes are named when the game makes them (Op4_ChildAddY at $4953A / $49548: ws_snow_spawn), each
+   display-list entry by the object running when it was added (ws_snow_add), and the walk's pieces
+   by their entry (ws_snow_node / ws_snow_piece). Host state only: never read by the game. */
+namespace {
+struct SnowFlake {
+    uint32_t obj;
+    int side;
+    uint64_t seen;          /* the walk it last drew in (0: not yet) */
+    uint64_t born;          /* the walk count when the game made it */
+    int16_t sx, sy, psx, psy;   /* its node's screen position this walk and the walk before */
+    int npc;
+    SprHostPiece pc[8];     /* its pieces as last drawn (VDP coordinates, the side offset in) */
+    int ncur;
+    SprHostPiece cur[8];
+};
+struct SnowGhost { int vx, vy, age, n; SprHostPiece pc[8]; };
+}
+static constexpr int SNOW_DX = WS_MARGIN;   /* the side flakes: as far past the wide edge as 330 is past 320 */
+static std::vector<SnowFlake> s_snow;
+static std::vector<SnowGhost> s_ghost;
+static uint64_t s_snow_walk;
+static int s_snow_active;           /* this walk's (and the frame drawn from it) */
+static int s_snow_cur = -1;         /* the node being walked: its flake, or -1 */
+static int8_t s_snow_piece_dx[512]; /* the walk's pieces (table then host order): x added */
+static int8_t s_snow_vdp_dx[80];    /* by VDP table entry */
+static int8_t s_snow_host_dx[256];  /* by host table piece */
+static unsigned s_snow_npieces;
+struct SnowAdd { uint16_t entry; uint32_t owner; };
+static std::vector<SnowAdd> s_snow_adds;
+static SprHostPiece s_snow_extra[256];
+static unsigned s_snow_nextra;
+static const bool s_snow_off = getenv("BR_WS_SNOW_OFF") && *getenv("BR_WS_SNOW_OFF") == '1';   /* the control */
+
+static int snow_screen(void)
+{
+    if (s_snow_off || !g_opt.widescreen || g_opt.widescreen_gameplay) return 0;
+    screen_now();
+    return s_screen_wide && !strcmp(s_screen_id, "game-over");
+}
+
+static SnowFlake *snow_find(uint32_t obj)
+{
+    for (SnowFlake &f : s_snow)
+        if (f.obj == (obj & 0xFFFFu)) return &f;
+    return nullptr;
+}
+
+extern "C" void ws_snow_spawn(uint32_t obj, int side)
+{
+    if (!snow_screen()) return;
+    SnowFlake *f = snow_find(obj);
+    if (!f) {
+        s_snow.push_back({});
+        f = &s_snow.back();
+    }
+    *f = {};
+    f->obj = obj & 0xFFFFu;   /* RAM objects: the low word names one (a6 comes sign-extended) */
+    f->side = side;
+    f->born = s_snow_walk;
+}
+
+extern "C" void ws_snow_add(uint16_t entry, uint32_t owner)
+{
+    if (s_snow.empty()) return;
+    if (s_snow_adds.size() > 1024) s_snow_adds.clear();
+    s_snow_adds.push_back({ entry, owner });
+}
+
+extern "C" int ws_snow_walk_begin(void)
+{
+    s_snow_walk++;
+    s_snow_active = snow_screen();
+    s_snow_cur = -1;
+    s_snow_npieces = 0;
+    if (!s_snow_active) {
+        s_snow.clear();
+        s_ghost.clear();
+        s_snow_adds.clear();
+    }
+    return s_snow_active;
+}
+
+extern "C" int ws_snow_node(uint16_t entry, uint32_t owner)
+{
+    s_snow_cur = -1;
+    if (!s_snow_active) return 0;
+    uint32_t obj = owner;
+    if (entry)
+        for (size_t i = s_snow_adds.size(); i-- > 0;)
+            if (s_snow_adds[i].entry == entry) { obj = s_snow_adds[i].owner; break; }
+    SnowFlake *f = obj ? snow_find(obj) : nullptr;
+    if (!f) return 0;
+    s_snow_cur = (int)(f - s_snow.data());
+    if (f->seen != s_snow_walk) {
+        f->ncur = 0;
+        if (f->seen + 1 == s_snow_walk) { f->psx = f->sx; f->psy = f->sy; }
+        else f->psx = f->psy = INT16_MIN;
+        f->seen = s_snow_walk;
+    }
+    return f->side ? SNOW_DX : 0;
+}
+
+/* one of the node's pieces: x/y as the VDP's (+128), before the side offset; walk_index its place
+   in the table-then-host order (-1: a margin piece) */
+extern "C" void ws_snow_piece(int walk_index, int16_t sx, int16_t sy, uint16_t vx, uint16_t vy, uint8_t size,
+                              uint16_t attr)
+{
+    if (!s_snow_active) return;
+    int dx = 0;
+    if (s_snow_cur >= 0) {
+        SnowFlake &f = s_snow[s_snow_cur];
+        dx = f.side ? SNOW_DX : 0;
+        f.sx = sx;
+        f.sy = sy;
+        if (f.ncur < 8) f.cur[f.ncur++] = { vy, size, 0, attr, (uint16_t)(vx + dx) };
+    }
+    if (walk_index >= 0 && walk_index < 512) {
+        s_snow_piece_dx[walk_index] = (int8_t)dx;
+        if ((unsigned)walk_index + 1 > s_snow_npieces) s_snow_npieces = (unsigned)walk_index + 1;
+    }
+}
+
+extern "C" void ws_snow_walk_end(unsigned first, unsigned slots)
+{
+    memset(s_snow_vdp_dx, 0, sizeof s_snow_vdp_dx);
+    memset(s_snow_host_dx, 0, sizeof s_snow_host_dx);
+    s_snow_nextra = 0;
+    s_snow_adds.clear();
+    if (!s_snow_active) return;
+    for (unsigned j = 0; j < s_snow_npieces; j++) {
+        if (j < slots) { if (first + j < 80) s_snow_vdp_dx[first + j] = s_snow_piece_dx[j]; }
+        else if (j - slots < 256) s_snow_host_dx[j - slots] = s_snow_piece_dx[j];
+    }
+    memset(s_snow_piece_dx, 0, sizeof s_snow_piece_dx);
+    /* the ghosts move on */
+    for (size_t i = 0; i < s_ghost.size();) {
+        SnowGhost &g = s_ghost[i];
+        bool on = false;
+        for (int k = 0; k < g.n; k++) {
+            g.pc[k].x = (uint16_t)(g.pc[k].x + g.vx);
+            g.pc[k].y = (uint16_t)(g.pc[k].y + g.vy);
+            int w = (((g.pc[k].size >> 2) & 3) + 1) * 8;
+            int x = (int)(int16_t)g.pc[k].x - 128 + WS_MARGIN, y = (int)(int16_t)g.pc[k].y - 128;
+            on |= x + w > 0 && x < 320 + 2 * WS_MARGIN && y < 240;
+        }
+        if (!on || ++g.age > 180) { s_ghost[i] = s_ghost.back(); s_ghost.pop_back(); continue; }
+        i++;
+    }
+    /* a flake the game no longer draws (deleted at its window's edge) becomes a ghost, moving as it
+       moved between its last two walks */
+    for (size_t i = 0; i < s_snow.size();) {
+        SnowFlake &f = s_snow[i];
+        if (f.seen == s_snow_walk) {                 /* drawn: its pieces kept for a ghost */
+            f.npc = f.ncur;
+            memcpy(f.pc, f.cur, sizeof f.pc);
+            i++;
+            continue;
+        }
+        if (f.seen == 0 && s_snow_walk - f.born < 8) {   /* made, not drawn yet */
+            i++;
+            continue;
+        }
+        if (f.seen && f.seen + 1 == s_snow_walk && f.npc && f.psx != INT16_MIN && s_ghost.size() < 64) {
+            SnowGhost g = { f.sx - f.psx, f.sy - f.psy, 0, f.npc, {} };
+            memcpy(g.pc, f.pc, sizeof g.pc);
+            for (int k = 0; k < g.n; k++) {
+                g.pc[k].x = (uint16_t)(g.pc[k].x + g.vx);
+                g.pc[k].y = (uint16_t)(g.pc[k].y + g.vy);
+            }
+            s_ghost.push_back(g);
+        }
+        s_snow[i] = s_snow.back();                   /* gone from the game's list */
+        s_snow.pop_back();
+    }
+    for (const SnowGhost &g : s_ghost)
+        for (int k = 0; k < g.n && s_snow_nextra < 256; k++)
+            s_snow_extra[s_snow_nextra++] = g.pc[k];
+}
 
 static void host_view(const SprHostPiece *in, SprHostPiece *out, unsigned n)
 {
+    const SprHostPiece *shown;
+    unsigned nshown = s_snow_active ? spr_host_shown(&shown) : 0;
     for (unsigned i = 0; i < n; i++) {
         out[i] = in[i];
         if (s_plant_host) continue;
         int d = sprite_move(hud_side_attr(in[i].attr), in[i].x, s_host_m, s_host_shift);
+        if (i < nshown && i < 256) d += s_snow_host_dx[i];
         if (d) out[i].x = moved_x(in[i].x, d);
     }
 }
@@ -1459,7 +1661,8 @@ static void shift_vram(int m, int shift, const Planes &p)
             mp.size = v->vram[(uint16_t)(e + 2u)];
             mp.link = 0;
             mp.attr = vram16(e + 4u);
-            mp.x = x;
+            int sdx = s_snow_active && link < 80 ? s_snow_vdp_dx[link] : 0;   /* its twin's game-over flake move too */
+            mp.x = (uint16_t)((x & ~0x3FFu) | ((unsigned)(x + sdx) & 0x3FFu));
             s_mirror_twin[s_nmirror++] = (uint16_t)e;
         }
         /* the control: one HUD item pinned n px off its place (E3's HUD check must see it):
@@ -1468,6 +1671,7 @@ static void shift_vram(int m, int shift, const Planes &p)
         static const int plant_hud = getenv("BR_WS_PLANT_HUD") ? atoi(getenv("BR_WS_PLANT_HUD")) : 0;
         static const int plant_kind = getenv("BR_WS_PLANT_HUD_KIND") ? atoi(getenv("BR_WS_PLANT_HUD_KIND")) : 1;
         if (side == plant_kind && m) d += plant_hud;
+        if (s_snow_active && !side && link < 80) d += s_snow_vdp_dx[link];   /* the game-over side flakes */
         if (d || (side && side != 3)) {   /* every HUD item kept for the check, moved or not */
             int xs = (int)(x & 0x3FF) + d;
             s_spr_at[s_nspr] = (uint16_t)e;
@@ -1483,6 +1687,8 @@ static void shift_vram(int m, int shift, const Planes &p)
         if (!link || link >= 80) break;
     }
     if (s_mirror) s_nmirror = spr_host_set_extra(s_mirror_pc, s_nmirror);
+    else if (s_snow_active && s_snow_nextra)   /* the game-over flakes the game deleted, still falling */
+        s_nghost = spr_host_set_extra(s_snow_extra, s_snow_nextra);
     spr_host_set_view(host_view);   /* the host table moved alike (sends it) */
     if (!shift) return;
     s_shifted = 1;
@@ -1526,7 +1732,7 @@ static void reshift_hscroll(const Planes &p)
 
 static void unshift_vram(void)
 {
-    if (s_nmirror) { spr_host_set_extra(nullptr, 0); s_nmirror = 0; }
+    if (s_nmirror || s_nghost) { spr_host_set_extra(nullptr, 0); s_nmirror = 0; s_nghost = 0; }
     spr_host_set_view(nullptr);   /* the host table as the game made it again */
     journal_restore();
     s_nspr = 0;
@@ -1583,6 +1789,8 @@ static int layer_plane_x0(const Planes &p, const Layer &l)
 /* Every cell the wide columns show on plane `plane` (each line: its H-scroll and V-scroll), against
    the block map (the streamed layer's plane) or against what the game drew (any other plane: a
    cell still holding the clear tile $05FC, VDP_ClearPlanes' and Op6_ClearPlane's, was never drawn) */
+static uint16_t stale_word(uint16_t w);   /* stale tiles in the margins, below */
+
 static void check_plane(const Planes &p, const Layer &l, int plane, int m, int shift, int bar_l, int bar_r)
 {
     static uint8_t seen[128][128];
@@ -1662,7 +1870,7 @@ static void check_plane(const Planes &p, const Layer &l, int plane, int m, int s
                 if (rel >= p.wcells - 2 * STREAM_LEFT) rel -= p.wcells;
                 if (rel < 0) g_enh.ws.streamed_cells_left++;
                 else if (rel >= 44) g_enh.ws.streamed_cells_right++;   /* past the game's 22 blocks */
-                want = rel_want(relc, r);
+                want = rel < 0 || rel >= 44 ? stale_word(rel_want(relc, r)) : rel_want(relc, r);   /* the streamer's cells: stale tiles blank */
                 bad = got != want;
             } else {
                 want = 0x05FC;
@@ -1921,7 +2129,7 @@ static void check_sprites(int m, bool hud_hidden)
         if (!side || side == 3) continue;
         seen[side] = true;
         int game_x = s_spr_x[k] & 0x3FF, drawn = vram16(s_spr_at[k] + 6u) & 0x3FF;
-        if (((drawn - game_x - hud_move(side, m)) & 0x3FF) != 0) {
+        if (((drawn - game_x - hud_move_x(side, (uint16_t)s_spr_x[k], m)) & 0x3FF) != 0) {
             bad = true;
             note_error(s_first_hud, "HUD sprite (item %d) at %04X x %d, the game's %d", side, s_spr_at[k], drawn - 128,
                        game_x - 128);
@@ -2120,7 +2328,7 @@ static void check_host(int m, int shift, int gameplay)
     if (!spr_host_on()) return;
     if (!ng && !nd) return;
     if (shift) g_enh.ws.host_shift_frames++;
-    unsigned nm = s_nmirror, n = ng + nm > nd ? ng + nm : nd;
+    unsigned nm = s_nmirror, nh = s_nghost, n = ng + nm + nh > nd ? ng + nm + nh : nd;
     if (gvdp_host_sat_count() != nd) {
         g_enh.ws.host_sprites_misplaced += n;
         note_error(s_first_host, "the engine draws %u host sprites, %u sent", gvdp_host_sat_count(), nd);
@@ -2138,14 +2346,17 @@ static void check_host(int m, int shift, int gameplay)
             }
             continue;
         }
-        if (k >= ng + nm || k >= nd) {
+        if (k >= ng + nm && k < ng + nm + nh && k < nd)   /* a game-over flake the game deleted: the host's own */
+            continue;
+        if (k >= ng + nm + nh || k >= nd) {
             g_enh.ws.host_sprites_misplaced++;
             note_error(s_first_host, "host sprite %u: %u drawn, %u in the game's table", k, nd, ng);
             continue;
         }
         const SprHostPiece &g = game[k], &d = drawn[k];
         int side = hud_side_attr(g.attr);
-        int want = (int)(g.x & 0x3FF) + sprite_move(side, g.x, m, shift);
+        int want = (int)(g.x & 0x3FF) + sprite_move(side, g.x, m, shift) +
+                   (s_snow_active && k < 256 ? s_snow_host_dx[k] : 0);   /* a game-over side flake: 40 right */
         if ((((int)(d.x & 0x3FF) - want) & 0x3FF) || d.y != g.y || d.size != g.size || d.attr != g.attr) {
             g_enh.ws.host_sprites_misplaced++;
             note_error(s_first_host, "host sprite %u x %d, the game's %d moved %d (shift %d)", k, (d.x & 0x3FF) - 128,
@@ -2214,9 +2425,86 @@ static void shot(void)
    400 + 31 - 352 = 79 px past block 21 (block 26). 22 + 5 + 5 = 32 blocks fill a 64-cell plane
    with no overlap. (STREAM_LEFT, STREAM_RIGHT: above check_plane, which knows the window too) */
 
+/* ---- stale tiles in the margins (playtest 2026-12-16 item 3, the parade float of 2026-11-30) --
+   The game loads art over tiles the 4:3 view no longer shows: the Joker balloon's picture over
+   the parade's vehicle tiles left of the locked camera. The streamer's margin cells still name
+   those tiles (the map), so the margin showed the vehicle's outline in the balloon's art. A tile
+   is vouched for when a cell of the game's own 22 blocks holds the map's word for its place (the
+   game is drawing the map with that tile): its art's hash then, kept with the others seen (an
+   animated tile has several: up to VOUCH_N). A margin cell whose tile was vouched for and whose art
+   is none of them draws the clear tile $05FC instead (nothing; the 4:3 view would not show that art
+   there either). A tile never vouched for is drawn as before. Host state only, reset with the
+   section's map. */
+#define VOUCH_N 8
+static uint32_t s_vouch[2048][VOUCH_N];   /* art hashes (never 0), 0 = unused */
+static uint32_t s_vouch_section;
+static const bool s_stale_off = getenv("BR_WS_STALE_OFF") && *getenv("BR_WS_STALE_OFF") == '1';   /* the control */
+
+static uint32_t tile_hash(unsigned t)
+{
+    const uint8_t *a = &vdp()->vram[(uint16_t)(t * 32u)];
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < 32; i++) h = (h ^ a[i]) * 16777619u;
+    return h | 1u;   /* never 0 */
+}
+
+static void vouch(unsigned t)
+{
+    uint32_t h = tile_hash(t);
+    uint32_t *v = s_vouch[t];
+    for (int i = 0; i < VOUCH_N; i++) {
+        if (v[i] == h) return;
+        if (!v[i]) { v[i] = h; return; }
+    }
+    memmove(v, v + 1, (VOUCH_N - 1) * sizeof *v);   /* full: the oldest goes */
+    v[VOUCH_N - 1] = h;
+}
+
+static uint16_t stale_word(uint16_t w)
+{
+    unsigned t = w & 0x7FFu;
+    if (s_stale_off || !s_vouch[t][0] || t == 0x5FCu) return w;
+    uint32_t h = tile_hash(t);
+    for (int i = 0; i < VOUCH_N && s_vouch[t][i]; i++)
+        if (s_vouch[t][i] == h) return w;
+    return 0x05FC;
+}
+
+static void vouch_tiles(const Planes &p, const Layer &l)
+{
+    uint32_t sec = (uint32_t)m16(RAM_SECTION) << 16 | (uint16_t)l.map;
+    if (sec != s_vouch_section) {
+        memset(s_vouch, 0, sizeof s_vouch);
+        s_vouch_section = sec;
+    }
+    int blocks_y = s16at(RAM_LAYER_A + 0x40), map_bytes = m16(RAM_LAYER_A + 0x2C);
+    uint32_t base = p.base[l.plane];
+    for (int rel = 0; rel < 22; rel++) {
+        int bc = l.block_col + rel;
+        while (bc >= l.width) bc -= l.width;
+        int cell = (l.col + 2 * rel) & (p.wcells - 1);
+        uint32_t at = l.map + (uint32_t)(int32_t)(int16_t)(uint16_t)((uint32_t)l.block_row * l.map_row_bytes + (uint32_t)bc * 2u);
+        int left = l.height - l.block_row, r = l.row;
+        for (int b = 0; b < blocks_y; b++) {
+            uint32_t pair = l.tiles + (uint32_t)(int32_t)(int16_t)m16(at);
+            for (int k = 0; k < 2; k++) {
+                uint32_t cells = m32(pair + 4u * (uint32_t)k) + l.cell_add;
+                uint32_t row_at = base + (uint32_t)(((r + k) & (p.hcells - 1)) * p.wcells) * 2u;
+                uint16_t w0 = (uint16_t)(cells >> 16), w1 = (uint16_t)cells;
+                if (vram16(row_at + (uint32_t)cell * 2u) == w0) vouch(w0 & 0x7FFu);
+                if (vram16(row_at + (uint32_t)((cell + 1) & (p.wcells - 1)) * 2u) == w1) vouch(w1 & 0x7FFu);
+            }
+            r = (r + 2) & (p.hcells - 1);
+            at += l.map_row_bytes;
+            if (--left == 0) { at -= (uint32_t)map_bytes; left = l.height; }
+        }
+    }
+}
+
 static void stream_margins(const Planes &p, const Layer &l)
 {
     if (!l.valid) return;
+    vouch_tiles(p, l);
     s_jnext_kind = 1;
     uint32_t L = RAM_LAYER_A;
     int blocks_y = s16at(L + 0x40), map_bytes = m16(L + 0x2C);
@@ -2237,8 +2525,10 @@ static void stream_margins(const Planes &p, const Layer &l)
                 uint32_t cells = m32(pair + 4u * (uint32_t)k) + l.cell_add;
                 if (plant && rel == plant && b == 2) cells ^= 0x00010001u;
                 uint32_t row_at = base + (uint32_t)(((r + k) & (p.hcells - 1)) * p.wcells) * 2u;
-                pw16(row_at + (uint32_t)cell * 2u, (uint16_t)(cells >> 16));
-                pw16(row_at + (uint32_t)((cell + 1) & (p.wcells - 1)) * 2u, (uint16_t)cells);
+                uint16_t sw0 = stale_word((uint16_t)(cells >> 16)), sw1 = stale_word((uint16_t)cells);
+                g_enh.ws.margin_cells_stale += (sw0 != (uint16_t)(cells >> 16)) + (sw1 != (uint16_t)cells);
+                pw16(row_at + (uint32_t)cell * 2u, sw0);
+                pw16(row_at + (uint32_t)((cell + 1) & (p.wcells - 1)) * 2u, sw1);
             }
             r = (r + 2) & (p.hcells - 1);
             at += l.map_row_bytes;
@@ -2362,6 +2652,69 @@ extern "C" void ws_power_on(void)
 static void play_frame(void);   /* R20's measurement (below ws_act) */
 
 /* Before the frame is drawn: the renderer's margins for this screen, the render camera, the HUD. */
+/* ---- the Joker balloon's picture, one copy (playtest 2026-12-16 item 1) ----------------------
+   Boss_JokerBalloon_VIntSplit scrolls plane A so its balloon picture is at the boss (H-scroll
+   x - g_ViewX - $7F, a full-screen word; V-scroll $1A0 - the split line) above the split line, and
+   its H-int (Boss_JokerBalloon_HIntRestore, $1C468) puts the stage's scroll back below it. The plane
+   is 512 px around: the 4:3 view hides 192 px of it, the wide view only 112, so with the picture's
+   left edge past screen x ~264 (the gameplay mode lets the boss go there) its right part showed again
+   at the wide view's left edge. Above the split line, plane A's cells a wide line would show at
+   another lap of the plane than the scroll word's own (screen x outside [hs, hs + 512), hs the signed
+   word the game wrote) draw the clear tile, journaled for the frame like the streamed margins. The
+   4:3 columns never show another lap there (192 px hidden), so the centre is the 4:3 frame's. */
+#define RAM_HINT_OPERAND 0xFFE562u   /* g_HIntOperand: the jmp stub's target */
+static void balloon_unwrap(const Planes &p, int m, int shift)
+{
+    static const bool off = getenv("BR_WS_BALLOON_OFF") && *getenv("BR_WS_BALLOON_OFF") == '1';   /* the control */
+    static const bool log = getenv("BR_WS_BALLOON_LOG") && *getenv("BR_WS_BALLOON_LOG") == '1';
+    const GVDP *v = vdp();
+    if (off || !m || m16(RAM_SECTION) != 0x1400u || !(v->reg[0] & 0x10) || m32(RAM_HINT_OPERAND) != 0x01C468u ||
+        p.hmode != 0 || p.vcol)
+        return;
+    int line = (int)v->reg[10] + 1;
+    if (line <= 0 || line > 224) return;
+    int hs = (int16_t)vram16(p.hbase), vs = v->vsram[0] & 0x7FF;
+    int pw = p.wcells * 8, ph = p.hcells * 8;
+    int x0 = -m + shift, x1 = 320 + m + shift;
+    uint8_t rows[128] = {};
+    for (int y = 0; y < line; y++) rows[((y + vs) & (ph - 1)) >> 3] = 1;
+    if (log) {   /* where the picture is: the drawn columns of its rows */
+        static int said;
+        if (line > 100 && said++ == 0) {
+            int lo = 999, hi = -1;
+            for (int r = 0; r < p.hcells; r++)
+                if (rows[r])
+                    for (int c = 0; c < p.wcells; c++) {
+                        uint16_t w = vram16(p.base[0] + (uint32_t)(r * p.wcells + c) * 2u);
+                        if ((w & 0x7FF) && w != 0x05FC) { lo = c < lo ? c : lo; hi = c > hi ? c : hi; }
+                    }
+            fprintf(stderr, "[ws] balloon: split line %d, hs %d, vs %d, picture columns %d..%d of %d\n", line, hs, vs,
+                    lo, hi, p.wcells);
+            for (int r = 0; r < p.hcells; r++)
+                if (rows[r]) {
+                    fprintf(stderr, "[ws] balloon row %2d:", r);
+                    for (int c = 0; c < p.wcells; c++)
+                        fprintf(stderr, " %04X", vram16(p.base[0] + (uint32_t)(r * p.wcells + c) * 2u));
+                    fprintf(stderr, "\n");
+                }
+        }
+    }
+    static const bool log_hs = getenv("BR_WS_BALLOON_LOG") && *getenv("BR_WS_BALLOON_LOG") == '2';
+    if (log_hs) fprintf(stderr, "[ws] balloon hs %d line %d\n", hs, line);
+    int blanked = 0;
+    for (int c = 0; c < p.wcells; c++) {
+        /* the column's screen x on the lap the scroll word names (k = 0) and on the laps either side */
+        auto shown = [&](int k) { int x = c * 8 + hs + k * pw; return x + 8 > x0 && x < x1; };
+        if (shown(0) || !(shown(-1) || shown(1))) continue;   /* its own lap, or not on the wide line */
+        for (int r = 0; r < p.hcells; r++)
+            if (rows[r]) {
+                uint32_t at = p.base[0] + (uint32_t)(r * p.wcells + c) * 2u;
+                if (vram16(at) != 0x05FC) { pw16(at, 0x05FC); blanked++; }
+            }
+    }
+    g_enh.ws.balloon_cells_hidden += (uint64_t)blanked;
+}
+
 extern "C" void ws_frame_setup(void)
 {
     ws_draw_follow_option();   /* the margins' draws: the option as it is now (auto, F10), not at power-on */
@@ -2411,6 +2764,7 @@ extern "C" void ws_frame_setup(void)
     g_ws_view.centre_x0 = m ? m - shift : WS_MARGIN;
     g_enh_centre_x0 = g_ws_view.centre_x0;
     if (m) stream_margins(s_planes, l);
+    balloon_unwrap(s_planes, m, shift);
     shift_vram(m, shift, s_planes);
     bars_keep(m);   /* the HUD's pixels over this frame's bars (the drawn x: after shift_vram) */
 }

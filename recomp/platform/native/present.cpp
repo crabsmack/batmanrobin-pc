@@ -223,8 +223,10 @@ extern "C" void hf_spr_piece(uint32_t slot) { s_piece = slot ? 0x7F000000u | (sl
 extern "C" void hf_spr_owner(uint32_t object) { s_owner = object; }
 extern "C" uint32_t hf_spr_current_owner(void) { return s_piece ? s_piece : s_owner; }
 
+extern "C" void ws_snow_add(uint16_t entry, uint32_t owner);   /* widescreen.cpp: the game-over flakes' entries */
 extern "C" void hf_spr_add(uint16_t entry)
 {
+    ws_snow_add(entry, s_owner);
     if (!g_opt.high_fps) return;
     if (s_adds.size() > 4096) s_adds.clear();   /* no walk to close them (a scene without one) */
     s_adds.push_back({ entry, hf_spr_current_owner(), s_owner });
@@ -401,12 +403,16 @@ extern "C" void hf_display_end(void)
     if (g_opt.widescreen && (g_ws_bars.bar_l || g_ws_bars.bar_r)) c.bars = g_ws_bars;
     else c.bars.bar_l = c.bars.bar_r = c.bars.nkeep = 0;
     s_dbg[6] += c.nhost != 0;
-    int host_same = s_pending_nhost && c.nhost == s_pending_nhost;
-    for (unsigned i = 0; host_same && i < c.nhost; i++)   /* the x aside with widescreen, as the table's */
+    /* the walk's host table first; pieces the host adds after it (widescreen's game-over flakes the
+       game deleted, spr_host_set_extra) stay untagged: drawn as R_k has them */
+    int host_same = s_pending_nhost && c.nhost >= s_pending_nhost;
+    for (unsigned i = 0; host_same && i < s_pending_nhost; i++)   /* the x aside with widescreen, as the table's */
         host_same = c.host[i].y == s_pending_host[i].y && c.host[i].size == s_pending_host[i].size &&
                     c.host[i].attr == s_pending_host[i].attr && (skip_x || c.host[i].x == s_pending_host[i].x);
     if (host_same) {
-        memcpy(c.tag + SAT_N, s_pending + SAT_N, c.nhost * sizeof *c.tag);
+        memcpy(c.tag + SAT_N, s_pending + SAT_N, s_pending_nhost * sizeof *c.tag);
+        if (c.nhost > s_pending_nhost)
+            memset(c.tag + SAT_N + s_pending_nhost, 0, (c.nhost - s_pending_nhost) * sizeof *c.tag);
         s_dbg[7]++;
     }
     steps(c);

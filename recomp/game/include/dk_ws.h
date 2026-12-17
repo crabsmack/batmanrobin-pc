@@ -26,6 +26,13 @@ int  ws_win_right(void);
 /* a measurement (BR_WS_PLAY_LOG, widescreen.cpp): an object placed relative to the screen at
    screen x sx, moved by `moved` px for the wide view; what = its spawner / script; obj its a6 */
 void ws_note_place(int kind, int sx, int moved, uint32_t obj, uint32_t what);
+/* the game-over snow in plain 16:9, drawn only (widescreen.cpp "the game-over snow"): a flake made
+   (side: at the screen's right side), and Spr_BuildSAT's walk naming its nodes and pieces */
+void ws_snow_spawn(uint32_t obj, int side);
+int  ws_snow_walk_begin(void);
+int  ws_snow_node(uint16_t entry, uint32_t owner);   /* the x the node's pieces are drawn moved by */
+void ws_snow_piece(int walk_index, int16_t sx, int16_t sy, uint16_t vx, uint16_t vy, uint8_t size, uint16_t attr);
+void ws_snow_walk_end(unsigned first, unsigned slots);
 }
 #define WS_SCENE_BEGIN(h)   ws_scene_begin(h)
 #define WS_ACT()            ((uint16_t)ws_act())
