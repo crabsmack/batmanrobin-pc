@@ -58,8 +58,9 @@ extern "C" {
    option (R41) among the sealed ones (a seat of 1 would not take it). 3: R43 (the gameplay mode plays
    4:3 in the Freeze arena and the Hatter road: a v1.3 seat sealed to 16:9-gameplay plays those arenas
    differently) and R42's defaults (v1.4). 4: the game-over snow's side flakes placed for the wide edge in
-   the gameplay mode (v1.5, playtest 2026-12-16). */
-#define NP_VERSION "batmanrobin-native-netplay-4"
+   the gameplay mode (v1.5, playtest 2026-12-16). 5: recomp-net with upstream's 66 commits merged (v1.6: its
+   wire and rollback exchange changed; the seal's identity is this version only). */
+#define NP_VERSION "batmanrobin-native-netplay-5"
 
 /* The input delay D is 5 ticks (83 ms), the rollback driver's own floor (X-Men 2's measured choice):
    the scheduler's auto-delay is off unless RBE_RB_AUTO_DELAY says otherwise, so a link slower than the
