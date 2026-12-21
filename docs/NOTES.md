@@ -3897,6 +3897,22 @@ through all of those items autonomously until complete"; docs/progress/xmen2-har
     6.9 ms on this machine (then: profile Freeze's arena) or the load did it.
   `run --at SYNC` / `--tas-frame F` starts a run anywhere (gem expo sync 7000: state made on demand,
   A7 equal, RAM the TAS's for 21 syncs).
+- **A whole row's wrap seam** (2026-12-21, v1.7; the user, reviewing the release video: "a visual artifact on
+  the left side of the screen ... one of the building top square tiles is getting drawn over another"). The
+  flight's wall panels (plane B, the top rows and, by V-scroll, the bottom of the screen) are drawn once
+  across the whole 1,024-px plane, a panel every 160 px: 1,024 is not a multiple of 160, so at the plane's
+  wrap a 144-px panel meets an 80-px one. The game scrolls those lines (H-scroll -30 there at the frame dumped) so the
+  4:3 view never meets the seam; the 16:9 view's left 40 px reach plane x -10 and showed 10 px of the
+  wrong panel's border (v1.6 and every earlier build: the video's footage, frames 1696-1800 of the TAS's
+  flight). raster_span calls such a row "art all round" (nothing to continue), and R39's check never saw
+  it (no pixel past any art). Now, in the continued scenes, a row with art all round is fitted whole
+  (raster_model on [0, w)) and its period's prediction compared with its own pixels 32 px either side of
+  plane x 0: over a quarter unequal is a seam, and the row is the span [0, w), continued past it like any
+  other (so check_raster holds it too). On the video's flight stretch (runner frames 1690-1799) the margin now continues the panel face;
+  every 4:3 pixel is unchanged, and the only other change is 1-5 px a frame at the right edge of the light
+  band (irregular art) on 10 frames. Control BR_WS_PLANT_SEAM=1 (the seam not continued, as v1.6 drew it).
+  Measured (tools/tas_sections.py run --whole, 16:9 --render, the five continued sections, 28 chunks):
+  0 lines cut, 0 errors.
 - **Release habits**: docs/RELEASING.md (the recipe from a fresh detached worktree, the notes'
   shape, the asset round trip); `tools/traffic_archive.py OWNER/REPO` (views, clones, referrers,
   paths, stars, downloads into artifacts/traffic/, merged daily: GitHub keeps 14 days); the

@@ -679,8 +679,12 @@ extern "C" void ws_vcol_clear_all(void)
 #define RASTER_P_MIN       6
 #define RASTER_REACH       64
 
+#define RASTER_SEAM_PROBE  32   /* px each side of a whole row's wrap compared with its period (raster_model) */
+
 static const uint16_t k_raster_sections[] = { 0x2200, 0x3300, 0x3400, 0x4300, 0x4400 };
 static const bool s_plant_raster = getenv("BR_WS_PLANT_RASTER") && *getenv("BR_WS_PLANT_RASTER") == '1';
+/* control BR_WS_PLANT_SEAM=1: a whole row's wrap seam not continued (the view v1.6 drew; check_raster fails) */
+static const bool s_plant_seam = getenv("BR_WS_PLANT_SEAM") && *getenv("BR_WS_PLANT_SEAM") == '1';
 
 /* the machine's section continues its rows (the machine's state, not the drawing's: content_bars
    decides the gameplay mode's windows through pixel_drawn, R20) */
@@ -858,6 +862,7 @@ static double raster_fit(const uint8_t *s, int n)
 struct RasterModel {
     int L, R;                     /* the span, unwrapped (as found around the line's X0) */
     double P;                     /* 0: too short to fit, nothing continued */
+    int seam;                     /* [0, w): a row with art all round whose period breaks at the plane's wrap */
     uint8_t left[RASTER_REACH];   /* plane x L-1-j: raster_px's form */
     uint8_t right[RASTER_REACH];  /* plane x R+j */
 };
@@ -924,6 +929,16 @@ static const RasterModel *raster_model(const RasterGeom &g, int Y, int L, int R)
         m->left[j] = m->P > 0 ? raster_vote(row, g.w, L, R, m->P, L - 1 - j) : 0;
         m->right[j] = m->P > 0 ? raster_vote(row, g.w, L, R, m->P, R + j) : 0;
     }
+    /* the whole row (art all round, raster_line_row): does its period carry across the wrap? The row's
+       own pixels either side of plane x 0 against what its period predicts there */
+    if (L == 0 && R == g.w && m->P > 0) {
+        int off = 0;
+        for (int j = 0; j < RASTER_SEAM_PROBE; j++) {
+            off += (m->right[j] & 0x7F) != (row[j] & 0x7F);
+            off += (m->left[j] & 0x7F) != (row[g.w - 1 - j] & 0x7F);
+        }
+        m->seam = off * 4 > 2 * RASTER_SEAM_PROBE;   /* over a quarter of the 2 x probe pixels */
+    }
     s_raster_fits++;
     const RasterModel *r = m.get();
     s_raster_models[h] = std::move(m);
@@ -938,7 +953,17 @@ static RasterLine raster_line_row(const RasterGeom &g, int Y, int X0, int x0, in
 {
     RasterLine rl = { Y, 0, 0, 0, 0, nullptr };
     int L, R;
-    if (raster_span(g, Y, X0, &L, &R) != 1) return rl;
+    int span = raster_span(g, Y, X0, &L, &R);
+    if (span == 2 && fit) {
+        /* art all round: nothing past it, unless its period breaks at the plane's wrap (the flight's wall
+           panels: 160 px apart on a 1,024-px plane, scrolled over a range whose 4:3 view never meets the
+           seam; the wide view's left edge did, 10 px of a mismatched panel, playtest 2026-12-20). Then the
+           row is the span [0, w) and the margin past the seam is continued by its period like any other */
+        const RasterModel *m = raster_model(g, Y, 0, g.w);
+        if (!m->seam) return rl;
+        L = 0;
+        R = g.w;
+    } else if (span != 1) return rl;
     int v0 = X0 - 160;
     while (v0 + 160 < L) v0 += g.w;
     while (v0 + 160 >= R + g.w / 2) v0 -= g.w;
@@ -959,6 +984,7 @@ static RasterLine raster_line_row(const RasterGeom &g, int Y, int X0, int x0, in
 static int raster_at(const RasterLine &rl, int x, uint8_t *px)
 {
     if (!rl.on || !rl.m || rl.m->P <= 0) return 0;
+    if (rl.m->seam && s_plant_seam) return 0;   /* the control: the seam shown, as v1.6 drew it */
     int Xu = rl.v0 + x;
     if (Xu < rl.m->L) {
         int j = rl.m->L - 1 - Xu;
