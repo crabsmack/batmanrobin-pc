@@ -3909,10 +3909,25 @@ through all of those items autonomously until complete"; docs/progress/xmen2-har
   (raster_model on [0, w)) and its period's prediction compared with its own pixels 32 px either side of
   plane x 0: over a quarter unequal is a seam, and the row is the span [0, w), continued past it like any
   other (so check_raster holds it too). On the video's flight stretch (runner frames 1690-1799) the margin now continues the panel face;
-  every 4:3 pixel is unchanged, and the only other change is 1-5 px a frame at the right edge of the light
-  band (irregular art) on 10 frames. Control BR_WS_PLANT_SEAM=1 (the seam not continued, as v1.6 drew it).
+  every 4:3 pixel is unchanged. Control BR_WS_PLANT_SEAM=1 (the seam not continued, as v1.6 drew it).
   Measured (tools/tas_sections.py run --whole, 16:9 --render, the five continued sections, 28 chunks):
   0 lines cut, 0 errors.
+- **v1.7's seam test was too loose; v1.7.1** (2026-12-21). The wrap test alone also called the lab's lower
+  machinery a seam (flasks and boxes in uneven groups across plane B: no one period, so its period's
+  prediction misses its own wrap as it misses everywhere) and continued it: a dark block at the lab's
+  left edge in 16:9, published in v1.7. Every check passed it (they judge the margins against rules, not
+  against the release before); the video's footage re-rendered on v1.7 and compared with the old renders
+  showed it. Now a seam needs the period to predict the row inside too: the other repeats' vote at four
+  places away from the wrap (w k/5, 16 px each) under an eighth unequal, the wrap over a quarter
+  (BR_WS_SEAM_LOG=1 prints each row's test). On the lab at runner frames 1290-1500: rows 176-223 (the
+  flasks, P 832-989) no; rows 63-111 (the upper machinery, P 560, inside 0/64 unequal, wrap 44-63/64)
+  a seam, as on the flight (rows 104-126 P 160, 209-225 P 40/120, inside 0/64). tools/ws_release_diff.py
+  (every frame's whole-picture hash, two runners, the TAS's chunks) against v1.6, 16:9 and 16:9-gameplay:
+  the spotted room, card hall and tube 0 frames changed; the flight's five wall-panel chunks 518-1129
+  frames a chunk (the left margin's panels, and 1-5 px at the right edge where the view reaches the
+  wrap on that side); the lab 302-869 (the upper machinery's 560-px period continued past the wrap, a
+  7-px sliver at the left edge on the second chunk: v1.6 showed a second coil there, now the period's
+  flask edge); every other flight chunk 0.
 - **Release habits**: docs/RELEASING.md (the recipe from a fresh detached worktree, the notes'
   shape, the asset round trip); `tools/traffic_archive.py OWNER/REPO` (views, clones, referrers,
   paths, stars, downloads into artifacts/traffic/, merged daily: GitHub keeps 14 days); the

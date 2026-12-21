@@ -685,6 +685,8 @@ static const uint16_t k_raster_sections[] = { 0x2200, 0x3300, 0x3400, 0x4300, 0x
 static const bool s_plant_raster = getenv("BR_WS_PLANT_RASTER") && *getenv("BR_WS_PLANT_RASTER") == '1';
 /* control BR_WS_PLANT_SEAM=1: a whole row's wrap seam not continued (the view v1.6 drew; check_raster fails) */
 static const bool s_plant_seam = getenv("BR_WS_PLANT_SEAM") && *getenv("BR_WS_PLANT_SEAM") == '1';
+/* diagnosing: BR_WS_SEAM_LOG=1 prints each whole row's seam test (raster_model) to stderr */
+static const bool s_seam_log = getenv("BR_WS_SEAM_LOG") && *getenv("BR_WS_SEAM_LOG") == '1';
 
 /* the machine's section continues its rows (the machine's state, not the drawing's: content_bars
    decides the gameplay mode's windows through pixel_drawn, R20) */
@@ -930,14 +932,27 @@ static const RasterModel *raster_model(const RasterGeom &g, int Y, int L, int R)
         m->right[j] = m->P > 0 ? raster_vote(row, g.w, L, R, m->P, R + j) : 0;
     }
     /* the whole row (art all round, raster_line_row): does its period carry across the wrap? The row's
-       own pixels either side of plane x 0 against what its period predicts there */
+       own pixels either side of plane x 0 against what its period predicts there. A seam only in a row
+       its period predicts inside: the same prediction at four places away from the wrap (the other
+       repeats' vote, never the pixel itself) must hold, or the row is not one repeating picture (the
+       lab's machinery: flasks and boxes in uneven groups; the flight's light band) and its wrap is the
+       game's own art, left as drawn (v1.7 continued the lab's and drew a dark block at its left edge) */
     if (L == 0 && R == g.w && m->P > 0) {
-        int off = 0;
+        int off = 0, in = 0, n_in = 0;
         for (int j = 0; j < RASTER_SEAM_PROBE; j++) {
             off += (m->right[j] & 0x7F) != (row[j] & 0x7F);
             off += (m->left[j] & 0x7F) != (row[g.w - 1 - j] & 0x7F);
         }
-        m->seam = off * 4 > 2 * RASTER_SEAM_PROBE;   /* over a quarter of the 2 x probe pixels */
+        for (int k = 1; k <= 4; k++)
+            for (int j = 0; j < RASTER_SEAM_PROBE / 2; j++, n_in++) {
+                int X = g.w * k / 5 + j;
+                in += (raster_vote(row, g.w, 0, g.w, m->P, X) & 0x7F) != (row[X] & 0x7F);
+            }
+        /* the wrap over a quarter unequal, inside under an eighth */
+        m->seam = off * 4 > 2 * RASTER_SEAM_PROBE && in * 8 < n_in;
+        if (s_seam_log)
+            fprintf(stderr, "[ws seam] row Y=%d P=%.2f wrap %d/%d inside %d/%d -> %s\n", Y, m->P, off,
+                    2 * RASTER_SEAM_PROBE, in, n_in, m->seam ? "seam" : "no");
     }
     s_raster_fits++;
     const RasterModel *r = m.get();
