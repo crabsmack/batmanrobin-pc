@@ -1,0 +1,50 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "repo": "crabsmack/batmanrobin-pc",
+  "name": "The Adventures of Batman & Robin",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your ROM of The Adventures of Batman & Robin (USA): one unheadered 2 MB file (.bin, .gen or .md).",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "bin",
+            "gen",
+            "md"
+          ]
+        }
+      ],
+      "dumps": [
+        {
+          "name": "Adventures of Batman & Robin, The (USA)",
+          "size": 2097152,
+          "crc32": "0caaa4ac"
+        }
+      ]
+    }
+  ],
+  "start": {
+    "program": [
+      "batmanrobin.exe",
+      "batmanrobin"
+    ]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{install}/settings.ini"
+        }
+      ],
+      "game_path": "rom/path"
+    }
+  ],
+  "saves": [
+    "{install}/settings.ini"
+  ]
+}

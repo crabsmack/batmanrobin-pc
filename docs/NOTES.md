@@ -4158,6 +4158,53 @@ by time (the stream's packets are not evenly spaced). Since then playtests recor
   and 16:9-gameplay); the lift lamp's wobble (some at 60 Hz, much more at 240 Hz); the Two-Face
   ship flicker and other effects in that fight (240 fps capture in artifacts/wt/adl/claw/).
 
+
+## RecompLauncher (a player's report, kit 0.24.1, 2026-12-21)
+
+- **What it is.** [RecompLauncher](https://github.com/elripalda/RecompLauncher), a third-party launcher that
+  installs PC recomps from their GitHub releases, already listed the port and installed its zips. A
+  player's report there (v1.4, Linux): the program had to be set up by hand, RecompLauncher didn't find
+  it at first.
+- **Why it found no program.** Its install.rs unpacks zips with the Rust `zip` crate and applies
+  `unix_mode()`; its `is_program` wants an exec bit on Linux. The kit's zips gave the runner mode 755,
+  but Python's ZipInfo marks entries made on Windows as MS-DOS (`create_system` 0), and the crate then
+  ignores the Unix mode (0o664). Every Linux zip v1.0-v1.7.1 had it (Info-ZIP's `unzip` copes). Fixed in
+  the kit (0.24.1: `zip_dir` says Unix, with a test a Windows-made zip fails); X-Men 2's own packager
+  has the same flaw.
+- **The manifest** (`recomp/platform/native/recomplauncher.json`, put at the top of both zips by the kit's
+  `[package] recomplauncher`): the features of RecompLauncher's six that don't cede the front door, as
+  X-Men 2's (the user: "match the ones we can do easily or that we're already doing in Xmen. That don't
+  cede control"). Easy Setup: the player picks the ROM once; RecompLauncher writes its path into
+  settings.ini's [rom] path (`config.game_path` = `rom/path`: its profile.rs edits that line in place,
+  the path as is) and starts the program bare, so our launcher opens with that ROM and its "Show this
+  launcher" box still decides. Checks the Player's Copy: `dumps` = size 2,097,152 and CRC32 `0caaa4ac`
+  (the ROM with this repo's SHA-1; the game's SHA-1 check still refuses any other at Play). Save
+  Backups: `saves` = settings.ini, the only file the game keeps (options, controls, the ROM's path and
+  the RetroAchievements user and token; quick saves live in memory). Left out: Settings in the Launcher
+  (a second options screen and a hand copy of the option table that would go stale), Setup Step (nothing
+  to extract or patch) and Mods (none).
+- **No settings.ini in the zips** (`[package] settings_ini = false`). The kit shipped one with the movie's
+  controller ports ([input.p1]/[input.p2] pad_type 0), the runner's own defaults (read_pad_types: 0 when
+  there is no file; the kit's `device` keys are read by nothing here, controls.cpp has [playerN]). An
+  in-place update (RecompLauncher's swap.rs puts every release file over the game's) would have put it
+  over the player's settings.ini each time: their options, controls, ROM path and sign-in gone.
+- **Checked:** the manifest against RecompLauncher's schema (docs/recomplauncher.schema.json, jsonschema;
+  a copy with a 7-digit CRC fails it); `uv run tools/recomplauncher_check.py` (seconds): the manifest
+  against the packages' program names and this ROM's size and CRC32, a new settings.ini as their editor
+  writes it (a ROM in a folder with spaces, `.md`) and that line changed in place after our launcher saved
+  the file: both starts plan that ROM; the control (no settings.ini, no ROM beside the program) plans none.
+  Not checked: RecompLauncher itself (nobody here has run it), and its cloud backup of settings.ini, which
+  carries the RetroAchievements token the player's own way (their backup, their PCs).
+- **The report's other two points.** "a part of the stage not being aligned to center but mostly to the
+  right for a few seconds": R16's render camera at a map's end (the wide view stops at the map's edge,
+  so the 4:3 picture sits up to 40 px right of centre; on the TAS 10-27 s at the gem expo's end, the
+  warehouse's crane approach and fight, the parade's end). Mock-ups of it against a centred view with a
+  bar past the map's end: `BR_WS_MAP_END_BARS=1` (the patch in the session's artifacts, not on main),
+  tas_sections `run --whole 1-gem-expo 1-warehouse 1-parade --capture` both ways; the choice is the
+  user's (2026-12-21). "very few sprite bug with batman's head when there's a lot of flashes": not
+  placed; every sprite counter in the log was 0 (sat_cache_mismatch, line_drops, host_sprites_misplaced,
+  sprites_lost).
+
 ## Open questions
 
 What was tried, so the next session doesn't repeat it.
