@@ -359,13 +359,13 @@ void enh_present_frame(uint64_t k, int gameplay, int rendered, double frame_us)
             int made = 0;
             uint64_t hash = 0;
             if (rendered) {
-                if ((int)s_tmp.size() < 512 * 480) s_tmp.resize(512 * 480);
+                if ((int)s_tmp.size() < NM_FB_STRIDE * NM_FB_HEIGHT) s_tmp.resize(NM_FB_STRIDE * NM_FB_HEIGHT);
                 double t_a = enh_now_us();
-                if (s_interp) made = s_interp(k, (t - t0) / T_US, s_tmp.data(), 512, w, h);
+                if (s_interp) made = s_interp(k, (t - t0) / T_US, s_tmp.data(), NM_FB_STRIDE, w, h);
                 enh_render_sample(enh_now_us() - t_a);
                 if (!s_log) {}   /* the hash is the log's only reader (the corpus passes keep the time) */
-                else if (made) hash = fnv(s_tmp.data(), 512, 0, w, h);
-                else if (s_prev_ok && s_prev_w == w && s_prev_h == h) hash = fnv(s_prev.data(), 512, 0, w, h);
+                else if (made) hash = fnv(s_tmp.data(), NM_FB_STRIDE, 0, w, h);
+                else if (s_prev_ok && s_prev_w == w && s_prev_h == h) hash = fnv(s_prev.data(), NM_FB_STRIDE, 0, w, h);
                 else hash = fnv(fb, stride, 0, w, h);
             }
             row(k, t, 0, gameplay, hash, rendered);
@@ -377,14 +377,14 @@ void enh_present_frame(uint64_t k, int gameplay, int rendered, double frame_us)
     static long long late = -2;
     if (late == -2) { const char *e = getenv("HF_PLANT_LATE"); late = e && *e ? atoll(e) : -1; }
     if (hz > 0 && (long long)k == late && rendered && s_log && s_prev_ok && s_prev_w == w && s_prev_h == h) {
-        row(k, (double)k * T_US, 1, gameplay, fnv(s_prev.data(), 512, 0, w, h), rendered);
+        row(k, (double)k * T_US, 1, gameplay, fnv(s_prev.data(), NM_FB_STRIDE, 0, w, h), rendered);
         fprintf(stderr, "[hf] HF_PLANT_LATE: frame %lld's whole row shows R_(k-1)\n", late);
     } else {
         row(k, (double)k * T_US, 1, gameplay, rendered && s_log ? fnv(fb, stride, 0, w, h) : 0, rendered);
     }
     if (hz > 0 && rendered && s_log) {   /* R_(k-1) for the log's repeated frames */
-        if ((int)s_prev.size() < 512 * 480) s_prev.resize(512 * 480);
-        for (int y = 0; y < h; y++) memcpy(s_prev.data() + (size_t)y * 512, fb + (size_t)y * stride, (size_t)w * 4);
+        if ((int)s_prev.size() < NM_FB_STRIDE * NM_FB_HEIGHT) s_prev.resize(NM_FB_STRIDE * NM_FB_HEIGHT);
+        for (int y = 0; y < h; y++) memcpy(s_prev.data() + (size_t)y * NM_FB_STRIDE, fb + (size_t)y * stride, (size_t)w * 4);
         s_prev_w = w;
         s_prev_h = h;
         s_prev_ok = 1;

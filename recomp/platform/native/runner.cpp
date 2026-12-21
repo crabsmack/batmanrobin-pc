@@ -1192,7 +1192,7 @@ static void show(uint64_t frame, const uint32_t *fb, int stride, int w, int h)
 {
     static uint64_t clock_from;
     static int clock_on;
-    static std::vector<uint32_t> between((size_t)512 * 480);
+    static std::vector<uint32_t> between((size_t)NM_FB_STRIDE * NM_FB_HEIGHT);
     const double T_US = 896040.0 * 1e6 / 53693175.0;   /* one NTSC frame: the present clock's unit */
     if (g_opt.high_fps > 0) {
         /* high_fps (R3, R28): R_k is made; the span (k-1)T..kT in even parts (enh_between_times)
@@ -1204,8 +1204,8 @@ static void show(uint64_t frame, const uint32_t *fb, int stride, int w, int h)
             double t0 = (double)(k - 1) * T_US, t1 = (double)k * T_US, ts[64];
             int nb = enh_between_times(t0, t1, g_opt.high_fps, ts, 64);
             for (int j = 0; j < nb; j++)
-                if (hf_interpolate(k, (ts[j] - t0) / T_US, between.data(), 512, w, h))
-                    host_present_at(between.data(), 512, w, h, ts[j]);
+                if (hf_interpolate(k, (ts[j] - t0) / T_US, between.data(), NM_FB_STRIDE, w, h))
+                    host_present_at(between.data(), NM_FB_STRIDE, w, h, ts[j]);
         }
         host_present_at(fb, stride, w, h, (double)k * T_US);
     } else {

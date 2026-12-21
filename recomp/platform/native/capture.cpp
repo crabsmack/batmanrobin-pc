@@ -5,7 +5,7 @@
  *   BR_CAPTURE=F       every runner frame's picture (a played session's or a --benchmark replay's:
  *                      a replay renders unless --no-render), FFV1 in
  *                      Matroska at the console's rate (53693175/896040 Hz), through an ffmpeg on
- *                      PATH, on a fixed canvas: BR_CAPTURE_W (default 400 with widescreen on at
+ *                      PATH, on a fixed canvas: BR_CAPTURE_W (default the wide view's width (400 at 16:9) with widescreen on at
  *                      the start, else 320) x 224, narrower pictures (the 4:3 screens in 16:9)
  *                      centred on black.
  *   BR_CAPTURE_NOTICES=1  RetroAchievements' notices drawn into the pictures as the window shows them
@@ -56,8 +56,8 @@ void capture_init(void)
     const char *path = getenv("BR_CAPTURE");
     if (!path || !*path) return;
     const char *w = getenv("BR_CAPTURE_W");
-    s_w = w && *w ? atoi(w) : (g_opt.widescreen ? 400 : 320);
-    if (s_w < 256 || s_w > 512) s_w = 320;
+    s_w = w && *w ? atoi(w) : (g_opt.widescreen ? 320 + 2 * g_opt.ws_margin : 320);
+    if (s_w < 256 || s_w > 1280) s_w = 320;
     s_canvas.assign((size_t)s_w * s_h, 0xFF000000u);
     std::string cmd = "ffmpeg -loglevel error -y -f rawvideo -pix_fmt bgra -s " + std::to_string(s_w) + "x" +
                       std::to_string(s_h) + " -r 53693175/896040 -i - -c:v ffv1 -level 3 -pix_fmt bgr0 \"" +

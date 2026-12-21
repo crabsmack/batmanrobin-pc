@@ -8,9 +8,9 @@
 #pragma once
 
 struct NativeOptions {
-    int widescreen;           /* 0 = 4:3, 1 = 16:9 (R4, R5): the option widescreen = 16:9 or 16:9-gameplay */
+    int widescreen;           /* 0 = 4:3, 1 = wide (R4, R5): the option widescreen = W:H or W:H-gameplay, 16:9 to 48:9 */
     int widescreen_gameplay;  /* 1 = objects activate across the wide view (R4's second mode, R20):
-                                 widescreen = 16:9-gameplay (R23: one setting) */
+                                 widescreen = W:H-gameplay (R23: one setting) */
     int high_fps;             /* 0 = off, else the present rate in Hz (R3) */
     int unlimited_sprites;    /* 1 = no per-line limits, no 80-entry cap (R10) */
     int music_voices;         /* 1 = the music on a sound machine of its own (R13, R14) */
@@ -23,6 +23,9 @@ struct NativeOptions {
                                  starts with, -1 = inf: never spent (R36) */
     int weapon_loss;          /* a lost life's weapon level: 0 = halved (the cartridge's), 1 = one level
                                  down, 2 = kept (R41) */
+    int ws_margin;            /* the wide view's px per side of the original 320, a multiple of 8: 40 = 16:9
+                                 (400 wide), 104 = 21:9 (528), 240 = 32:9 (800), 440 = 48:9 (1200);
+                                 40 while widescreen is 0 */
 };
 
 extern NativeOptions g_opt;
@@ -43,14 +46,15 @@ void options_toggle_widescreen(void);       /* played runs: F10 */
 void options_detect_display(int w, int h, int hz, bool aspect);
 bool options_high_fps_auto(void);           /* high_fps is auto: a display change looks again */
 int options_auto_hz(void);                  /* what auto means here: the rate (0 = off) ... */
-int options_auto_wide(void);                /* ... and 1 = 16:9 (the launcher says so) */
+int options_auto_wide(void);                /* ... and the wide view's px per side (0 = 4:3) */
+std::string options_aspect_name(int margin);   /* a margin's aspect as the option spells it: "16:9", "48:9", ... */
 int options_set_now(const char *name, const char *value);   /* an input script's OPTION line */
 /* online play (phase 7 R3; netplay.cpp): the host's game options as text ("lives=0,weapon_level=0,
    start_stage=0,weapon_loss=half,gameplay=0"), taken by every seat (false: not such a text); options_online marks the
    session online (F10 then never reaches 16:9-gameplay, or is refused when the host's is sealed) */
 std::string options_game_text(void);
 bool options_adopt_game(const std::string &t);
-void options_online(int gameplay);
+void options_online(int gameplay_margin);   /* the host's W:H-gameplay view's px per side, 0 = none */
 int options_is_online(void);
 /* The window's own options (R32, R34): presentation only, read by host_sdl.cpp and shader.cpp, never
    by the game (no NativeOptions field, no trace sees them) */

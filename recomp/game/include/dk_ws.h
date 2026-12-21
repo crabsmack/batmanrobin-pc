@@ -55,6 +55,26 @@ void ws_snow_walk_end(unsigned first, unsigned slots);
 #define WS_NOTE_PLACE(kind, sx, moved, obj, what) ((void)0)
 #endif
 
+/* The view past 16:9 (21:9 .. 48:9, up to 440 px a side and 880 at a map's ends). What the game starts
+ * by the camera's x is of two kinds there: the things that stand in the world must exist by the time
+ * the wide view shows them, and the fights (camera locks, waves, bosses) must start where the game
+ * starts them: 440 px early, an arena would lock the camera a screen and a half short of its place.
+ * WS_FIGHT_R: how far right of the 4:3 view a fight starts (16:9's own: all of WS_WIN_R there).
+ * WS_FAR_L / WS_FAR_R: the px the view shows past 16:9's on a side, 0 up to 16:9. */
+enum { WS_FIGHT_PX = 40 };
+static inline bool ws_far_view(void) { return WS_ACT() > WS_FIGHT_PX; }
+static inline uint16_t WS_FIGHT_R(void)
+{
+    uint16_t r = WS_WIN_R();
+    return ws_far_view() && r > WS_FIGHT_PX ? (uint16_t)WS_FIGHT_PX : r;
+}
+static inline uint16_t WS_FAR_R(void) { return (uint16_t)(WS_WIN_R() - WS_FIGHT_R()); }
+static inline uint16_t WS_FAR_L(void)
+{
+    uint16_t l = WS_WIN_L();
+    return ws_far_view() && l > WS_FIGHT_PX ? (uint16_t)(l - WS_FIGHT_PX) : (uint16_t)0;
+}
+
 /* the kinds ws_note_place counts (widescreen.cpp's log names them) */
 enum { WS_PLACE_WAVE = 1, WS_PLACE_CAMERA_OFS = 2, WS_PLACE_ON_SCREEN = 3, WS_PLACE_POLICE_CAR = 4,
        WS_PLACE_WAVE_WORLD = 5 /* a world-placed wave entry: logged only (where it lands on screen) */,

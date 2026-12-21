@@ -59,8 +59,9 @@ extern "C" {
    4:3 in the Freeze arena and the Hatter road: a v1.3 seat sealed to 16:9-gameplay plays those arenas
    differently) and R42's defaults (v1.4). 4: the game-over snow's side flakes placed for the wide edge in
    the gameplay mode (v1.5, playtest 2026-12-16). 5: recomp-net with upstream's 66 commits merged (v1.6: its
-   wire and rollback exchange changed; the seal's identity is this version only). */
-#define NP_VERSION "batmanrobin-native-netplay-5"
+   wire and rollback exchange changed; the seal's identity is this version only). 6: ultrawide views, the
+   sealed `gameplay` their px per side. */
+#define NP_VERSION "batmanrobin-native-netplay-6"
 
 /* The input delay D is 5 ticks (83 ms), the rollback driver's own floor (X-Men 2's measured choice):
    the scheduler's auto-delay is off unless RBE_RB_AUTO_DELAY says otherwise, so a link slower than the
@@ -545,7 +546,7 @@ void netplay_run(uint64_t frames)
     s_local_slot = N.seat;
     s_slot_count = N.seats;
     s_input_delay = N.delay;
-    if (N.seat == 0) options_online(g_opt.widescreen_gameplay);   /* the host's own, sealed as they are */
+    if (N.seat == 0) options_online(g_opt.widescreen_gameplay ? g_opt.ws_margin : 0);   /* the host's own, sealed as they are */
     s_seal = seal_text();
     seal_exchange();
     fprintf(stderr, "[netplay] seat %d of %d (%s), sealed: %s\n", N.seat, N.seats, N.transport.c_str(), s_seal.c_str());

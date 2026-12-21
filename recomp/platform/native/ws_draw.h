@@ -3,7 +3,7 @@
  * native branches of the game's C (`#if DK_MODE_NATIVE`) and the native machine.
  *
  * With widescreen on, the game's draw decisions are widened to the wide view without the game
- * knowing: where a draw test or a clip drops a sprite that the 400-px view would show, the piece
+ * knowing: where a draw test or a clip drops a sprite that the wide view would show, the piece
  * is drawn here instead, by the host, into the margins only:
  *   Op2_DrawInScreenBox (004454.c)  ws_draw_node   an a2 object the box culls but the wide box keeps:
  *                                                  its draw list read (nothing run), each frame a node
@@ -34,8 +34,8 @@
 extern "C" {
 #endif
 
-#define WS_DRAW_NODES  128    /* culled draws kept a frame (past: counted in nodes_lost) */
-#define WS_DRAW_PIECES 256    /* margin pieces a frame (past: counted in pieces_lost) */
+#define WS_DRAW_NODES  384    /* culled draws kept a frame (past: counted in nodes_lost) */
+#define WS_DRAW_PIECES 1024   /* margin pieces a frame (past: counted in pieces_lost) */
 
 /* one margin piece, in the 4:3 view's screen coordinates */
 typedef struct WsDrawPiece {
@@ -48,7 +48,8 @@ typedef struct WsDrawPiece {
 
 int  ws_draw_on(void);                       /* g_opt.widescreen */
 /* the wide box of a 4:3 box's x range: px the view adds per side (render camera included) */
-int  ws_draw_reach(void);
+int  ws_draw_reach(void);                    /* = 2 x the view's margin; a margin piece starts at a screen x in
+                                                [-32 - reach, 320 + reach) */
 
 void ws_draw_list_reset(void);
 void ws_draw_node(int kind, uint32_t frame, int16_t x, int16_t y, uint16_t attr, uint16_t key, uint32_t owner);

@@ -1,4 +1,4 @@
-/* widescreen.h - the native runner's 16:9 view (docs/phases/P6-enhance.md E3, rulings R4, R5, R11,
+/* widescreen.h - the native runner's wide view, 16:9 to 48:9 (docs/phases/P6-enhance.md E3, rulings R4, R5, R11,
  * R12, R16; docs/NOTES.md "Phase 6: widescreen"): what the machine calls around each drawn frame,
  * what the game's native branches call, and the render camera and margin state the present path
  * (hfps-p6's interpolator) reads.
@@ -16,11 +16,14 @@
 extern "C" {
 #endif
 
-#define WS_MARGIN 40               /* px per side: 320 + 2 x 40 = 400 */
+/* The view's px per side of the 4:3 320 is g_opt.ws_margin (options.h): 40 = 16:9 (400 wide), 104 = 21:9
+   (528), 240 = 32:9 (800), 440 = 48:9 (1200). Buffers are sized for the widest. */
+#define WS_MARGIN_16_9 40
+#define WS_MARGIN_MAX  440
 
 /* The view of the frame being drawn (set by ws_frame_setup, kept until the next). */
 typedef struct WsView {
-    int wide;                      /* 1: this screen is drawn 16:9 (the renderer has margins) */
+    int wide;                      /* 1: this screen is drawn wide (the renderer has margins) */
     int margin;                    /* px per side (0 on a 4:3 screen) */
     int shift;                     /* the render camera: the window starts at camera - margin + shift */
     int bar_l, bar_r;              /* black columns at the frame's edges (past the map's ends), the
@@ -33,11 +36,11 @@ extern WsView g_ws_view;
 /* The bars of the frame being drawn and the pinned HUD's pixels over them (widescreen.cpp "the HUD
    over the bars"): ws_frame_check paints them over the machine's frame, high_fps's present path
    (present.cpp) over each interpolated one, both through ws_bars_paint. */
-#define WS_BAR_MAX  (2 * WS_MARGIN)   /* a bar's widest: the margin and the render camera's shift */
+#define WS_BAR_MAX  (2 * WS_MARGIN_MAX)   /* a bar's widest: the margin and the render camera's shift */
 #define WS_BAR_ROWS 240
 typedef struct WsBars {
     int bar_l, bar_r;              /* = g_ws_view's */
-    int w;                         /* the frame width keep[] is for (320 + 2 x WS_MARGIN) */
+    int w;                         /* the frame width keep[] is for (320 + 2 x the margin) */
     int nkeep;                     /* pixels kept this frame */
     uint8_t keep[WS_BAR_ROWS][2][WS_BAR_MAX];   /* [line][0 left: frame x, 1 right: w - 1 - x]: a pinned
                                                    HUD piece's opaque pixel, drawn over the bar */

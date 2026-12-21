@@ -37,6 +37,9 @@ void nm_set_pad_types(int t1, int t2);    /* 0 = 3-button, 1 = 6-button, 2 = non
 uint64_t nm_sync_count(void);             /* sync points so far (volatile read: the watchdog) */
 uint64_t nm_progress(void);               /* sync points + IRQ_WAIT V-ints so far: game time (the watchdog) */
 uint32_t nm_last_entry(void);             /* the last game function entered (diagnostics) */
+/* the rows every picture buffer of the native runner has: the widest view (48:9, 1200 px) fits */
+#define NM_FB_STRIDE 1280
+#define NM_FB_HEIGHT 480
 const uint32_t *nm_framebuffer(int *stride, int *w, int *h);   /* ARGB8888, the frame's active region */
 /* branch plans: the whole machine (the game's fiber with the C frames on it, work RAM, the video
    model, the Z80, the machine's own state, the flow runtime) into a buffer and back */

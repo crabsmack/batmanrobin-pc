@@ -59,6 +59,7 @@ extern "C" {
 #include "enhance.h"
 #include "spr_host.h"
 #include "ws_draw.h"
+#include "gvdp_wide.h"   /* the renderer's wide sizes: after every engine header */
 #include "present.h"
 #include "sound2.h"
 #include "widescreen.h"
@@ -138,8 +139,8 @@ static int s_extra;              /* nm_run_frame stopped at an extra V-int (play
 /* The picture */
 
 static uint32_t s_cram_argb[GVDP_OUTPUT_PALETTE_SIZE];
-#define FB_STRIDE 512
-#define FB_HEIGHT 480
+#define FB_STRIDE NM_FB_STRIDE   /* native_machine.h */
+#define FB_HEIGHT NM_FB_HEIGHT
 static uint32_t s_fb[FB_STRIDE * FB_HEIGHT];
 
 static void colour_cb(void *u, unsigned idx, uint16_t bgr9)

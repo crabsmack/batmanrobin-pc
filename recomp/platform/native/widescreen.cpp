@@ -1,8 +1,11 @@
-/* widescreen.cpp - the native runner's 16:9 view (docs/phases/P6-enhance.md E3; rulings R4, R5,
+/* widescreen.cpp - the native runner's wide view, 16:9 to 48:9 (docs/phases/P6-enhance.md E3; rulings R4, R5,
  * R11, R12, R16; docs/NOTES.md "Phase 6: widescreen"). The model is X-Men 2's
  * platform/native/widescreen.cpp.
  *
- * The view is 400x224: 40 px beside each side of the original 320. A screen is wide or 4:3 by the
+ * The view is 320 + 2 x WS_MARGIN px by 224: 40 px beside each side of the original 320 at 16:9 (400x224),
+ * up to 440 at 48:9 (1200x224; g_opt.ws_margin). Past 16:9 the margins show more than the VDP's planes
+ * hold: what the name tables lack is drawn by the plane hook ("the far margins", below), and sprites
+ * carry a signed 16-bit x (gvdp_wide.h). A screen is wide or 4:3 by the
  * scene it runs (a stage section by g_SectionId; a plain scene by the header Scene_InitCommon
  * started it from); s_screens says which and recomp/game/widescreen_screens.toml why (E3 compares
  * the two). Everything here reads the game through the 68000's view of memory (nm_ram_read8, the
@@ -38,6 +41,9 @@ extern "C" {
 #include "spr_host.h"
 #include "widescreen.h"
 #include "ws_draw.h"
+#include "gvdp_wide.h"   /* the renderer's wide sizes: after every engine header */
+
+#define WS_MARGIN (g_opt.ws_margin)   /* px per side (options.h): 40 at 16:9 .. WS_MARGIN_MAX at 48:9 */
 
 WsView g_ws_view;
 extern "C" const uint32_t *nm_palette(void);   /* machine.cpp: the output palette (ARGB) */
@@ -69,8 +75,9 @@ static uint16_t vram16(uint32_t a) { a &= 0xFFFEu; return (uint16_t)(vdp()->vram
 /* ---- what the branch snapshot carries ------------------------------------------------------ */
 
 /* the view's memory of the stage 1 street's signs (street_now): the segment and the drawn states
-   last frame, and the segment before's (its drawn states when the segment grew) */
-struct StreetSaved { int16_t segment; uint8_t drawn[4], before[4]; uint8_t known; uint8_t fire_known; int16_t fire_xoff; };
+   last frame, and the segment before's (its drawn states when the segment grew; before2: slots 0-1 of the
+   one before that, which a view past 16:9 still shows) */
+struct StreetSaved { int16_t segment; uint8_t drawn[4], before[4], before2[2]; uint8_t known; uint8_t fire_known; int16_t fire_xoff; };
 
 /* R20's measurement (BR_WS_PLAY_LOG): an object the game placed relative to the screen, followed
    until it goes (its block's serial changes or it leaves the object list) */
@@ -144,7 +151,7 @@ static void dump_frame(void)
     int link = 0;
     for (int n = 0; n < 80; n++) {
         uint32_t e = sat + (uint32_t)link * 8u;
-        fprintf(s_dump, "%s%d:%d:%d:%X:%04X", n ? " " : "", link, (vram16(e + 6) & 0x1FF) - 128, (vram16(e) & 0x1FF) - 128,
+        fprintf(s_dump, "%s%d:%d:%d:%X:%04X", n ? " " : "", link, gvdp_wide_x(vram16(e + 6)) - 128, (vram16(e) & 0x1FF) - 128,
                 v->vram[(e + 2) & 0xFFFF] & 0xF, vram16(e + 4));
         link = v->vram[(e + 3) & 0xFFFF] & 0x7F;
         if (!link || link >= 80) break;
@@ -342,16 +349,17 @@ static bool facade_lines(uint32_t ofs, int vy, int16_t out[224])
     return n == 224;
 }
 
+#define STREET_FOLDS 3             /* segments continued a side: a line's period is 288 px or more, a margin 440 or less */
 struct Street {
     int valid;                     /* this frame is the street's, with a margin (the model holds) */
     int on;                        /* the view folds its margins (not under BR_WS_PLANT_STREET=1) */
     int sh;                        /* shadow/highlight mode (reg 12 bit 3) */
     int16_t lo[224], hi[224];      /* each line's 4:3 range of plane x [lo, hi), inside the facade */
-    int16_t dl[224], dr[224];      /* plane x moves: the previous segment's (left), the next's (right) */
+    int16_t dl[STREET_FOLDS][224], dr[STREET_FOLDS][224];   /* plane x moves: the segment i + 1 back (left), on (right) */
     int16_t game[224];             /* the replica's words at the offset (the game's table must equal them) */
     int slot_col[4], slot_row[4];  /* each sign slot's panel in plane B (cells) */
     uint32_t slot_src[4][2];       /* its panels' source cells (map buffer + offset): intact, blasted */
-    uint8_t left_state[4], right_state[4];   /* the states a folded pixel shows in each slot */
+    uint8_t left_state[STREET_FOLDS][4], right_state[STREET_FOLDS][4];   /* the states a folded pixel shows in each slot */
 };
 static Street s_st;
 /* the controls: BR_WS_PLANT_STREET=1 the view as before (no fold), =n > 1 the fold n px off its
@@ -365,17 +373,22 @@ static int street_now(const Planes &p, int m, StreetSaved *mem)
     if (p.wcells != 128 || p.hcells != 32 || p.hmode != 3 || p.vcol) return 0;
     uint32_t ofs = m32(RAM_SEG_OFS);
     int vy = (int16_t)m16(RAM_VIEW_Y);
-    int16_t at[224], next[224], prev[224], first[224], last[224];
-    if (!facade_lines(ofs, vy, at) || !facade_lines(ofs + STREET_SEGMENT, vy, next) ||
-        !facade_lines(ofs - STREET_SEGMENT, vy, prev) || !facade_lines(STREET_OFS_MAX, vy, first) ||
+    int16_t at[224], next[STREET_FOLDS][224], prev[STREET_FOLDS][224], first[224], last[224];
+    for (int i = 0; i < STREET_FOLDS; i++)
+        if (!facade_lines(ofs + (uint32_t)(i + 1) * STREET_SEGMENT, vy, next[i]) ||
+            !facade_lines(ofs - (uint32_t)(i + 1) * STREET_SEGMENT, vy, prev[i]))
+            return 0;
+    if (!facade_lines(ofs, vy, at) || !facade_lines(STREET_OFS_MAX, vy, first) ||
         !facade_lines(0u - STREET_OFS_MAX + 1u, vy, last))
         return 0;
     for (int y = 0; y < 224; y++) {
         int lo = -first[y], hi = -last[y] + 320;
         s_st.lo[(size_t)y] = (int16_t)(lo < 0 ? 0 : lo);
         s_st.hi[(size_t)y] = (int16_t)(hi > STREET_COLS * 8 ? STREET_COLS * 8 : hi);
-        s_st.dl[(size_t)y] = (int16_t)(at[y] - prev[y]);
-        s_st.dr[(size_t)y] = (int16_t)(at[y] - next[y]);
+        for (int i = 0; i < STREET_FOLDS; i++) {
+            s_st.dl[i][(size_t)y] = (int16_t)(at[y] - prev[i][y]);
+            s_st.dr[i][(size_t)y] = (int16_t)(at[y] - next[i][y]);
+        }
         s_st.game[(size_t)y] = at[y];
     }
     uint32_t map = m32(RAM_SIGN_MAP) & 0xFFFFFFu;
@@ -394,14 +407,22 @@ static int street_now(const Planes &p, int m, StreetSaved *mem)
     int16_t seg = (int16_t)m16(RAM_SEGMENT);
     uint8_t drawn[4];
     for (int k = 0; k < 4; k++) drawn[k] = m8(RAM_SIGN_DRAWN + (uint32_t)k);
-    if (!mem->known) { memset(mem->before, 0, sizeof mem->before); mem->known = 1; }
-    else if (seg == mem->segment + 1) memcpy(mem->before, mem->drawn, sizeof mem->before);
-    else if (seg != mem->segment) memset(mem->before, 0, sizeof mem->before);
+    if (!mem->known || (seg != mem->segment && seg != mem->segment + 1)) {
+        memset(mem->before, 0, sizeof mem->before);
+        memset(mem->before2, 0, sizeof mem->before2);
+        mem->known = 1;
+    } else if (seg == mem->segment + 1) {
+        memcpy(mem->before2, mem->before, sizeof mem->before2);
+        memcpy(mem->before, mem->drawn, sizeof mem->before);
+    }
     mem->segment = seg;
     memcpy(mem->drawn, drawn, sizeof drawn);
     for (int k = 0; k < 4; k++) {
-        s_st.left_state[k] = k < 2 ? mem->before[k] : drawn[k - 2];   /* one segment back: 0-1 were 2-3 */
-        s_st.right_state[k] = k < 2 ? drawn[k + 2] : 0;              /* one segment on: 2-3 cleared */
+        s_st.left_state[0][k] = k < 2 ? mem->before[k] : drawn[k - 2];   /* one segment back: 0-1 were 2-3 */
+        s_st.right_state[0][k] = k < 2 ? drawn[k + 2] : 0;              /* one segment on: 2-3 cleared */
+        s_st.left_state[1][k] = k < 2 ? mem->before2[k] : mem->before[k - 2];
+        for (int i = 1; i < STREET_FOLDS; i++) s_st.right_state[i][k] = 0;
+        for (int i = 2; i < STREET_FOLDS; i++) s_st.left_state[i][k] = i == 2 && k >= 2 ? mem->before2[k - 2] : 0;
     }
     s_st.sh = (vdp()->reg[12] & 0x08) != 0;
     s_st.valid = 1;
@@ -442,11 +463,29 @@ static void pw16(uint32_t a, uint16_t w);   /* the journaled VRAM write (below) 
 #define FIRE_W          112        /* a copy's 14 columns */
 #define FIRE_CUT        ((int32_t)0xFF600000)   /* SwayFireLines writes while fire x - facade x > -$A0 */
 
+#define FIRE_PLACES     5
+
+/* The street's fires, one after another (Stage1_StartFireAt's world x: the bombing's, at the camera
+   Camera_LockRightEdge 2292 leaves + $A0, then the triggers of Tbl_015F5A). The game burns one at a
+   time and moves it to the next place while the last is off the 4:3 screen, ~550 px back: past 16:9
+   both places are in the view, so there the view draws the same fire at every one of them. */
+static const uint16_t k_fire_at[FIRE_PLACES] = { 2132, 2855, 3405, 3897, 4441 };
+
+static uint16_t fire_window(uint16_t world)   /* Stage1_StartFireAt's facade x: the window next to it */
+{
+    uint32_t e = (uint32_t)world >> 3;
+    uint16_t f = (uint16_t)(world + e - (e >> 2)), rem = (uint16_t)(f % 0x168);
+    return (uint16_t)(f - rem + (rem <= 0x48 ? 0x18 : rem <= 0x80 ? 0x50 : rem <= 0xC0 ? 0x88 : rem <= 0xF8 ? 0xD0 : 0x108));
+}
+
 struct Fire {
+    int xoff;                      /* the shown copy's x offset in the plane */
     int valid;                     /* this frame is the street's, wide, with the fire burning or stopped */
     int n;                         /* its lines */
     int cut;                       /* past the game's cut: the view's words, not the game's */
     int16_t want[FIRE_BAND];       /* each line's plane A word: the game's arithmetic (clamped past the cut) */
+    int nmore;                     /* past 16:9: the street's other fires in the view (fire_places) */
+    int16_t more[FIRE_PLACES][FIRE_BAND];   /* ... each line's screen x */
 };
 static Fire s_fire;
 static const int s_plant_fire = getenv("BR_WS_PLANT_FIRE") ? atoi(getenv("BR_WS_PLANT_FIRE")) : 0;
@@ -487,8 +526,18 @@ static void fire_now(const Planes &p, int m)
     /* the phase as it stands: SwayFireLines steps it before it writes, and not at all past the cut */
     fire_lines(d0, xoff, m16(RAM_FIRE_PHASE), n, s_fire.want);
     s_fire.n = n;
+    s_fire.xoff = xoff;
     s_fire.cut = (int32_t)d0 <= FIRE_CUT;
     s_fire.valid = 1;
+    s_fire.nmore = 0;
+    if (m > WS_MARGIN_16_9)
+        for (uint16_t at : k_fire_at) {
+            uint16_t f = fire_window(at);
+            if (f == m16(RAM_FIRE_X)) continue;
+            int32_t apart = (int32_t)(((uint32_t)f << 16) - m32(RAM_FACADE_X));
+            if (apart < -(2 * WS_MARGIN_MAX + 256) * 65536 || apart > (2 * WS_MARGIN_MAX + 640) * 65536) continue;
+            fire_lines((uint32_t)apart, 0, m16(RAM_FIRE_PHASE), n, s_fire.more[s_fire.nmore++]);
+        }
     if (!s_fire.cut) return;   /* the game writes them: the check holds the replica to its words */
     for (int y = 0; y < n; y++) {
         int base = (int16_t)(uint16_t)(s_fire.want[y] - xoff);   /* the shown copy's screen x */
@@ -501,6 +550,31 @@ static void fire_now(const Planes &p, int m)
 }
 
 struct PlanePx { int idx, op, hi; };
+static PlanePx pattern_px(const GVDP *v, uint16_t word, int fx, int fy);
+
+/* Past 16:9 the view is wider than the 400 px between the copies: only the shown copy is the fire, so
+   on its lines the view draws of plane A elsewhere the street's other fires, or nothing (rows 0..9 hold
+   only the copies). `hs` is the line's plane A scroll as drawn (10 bits, high_fps's interpolated too),
+   unwrapped next to the frame's own word; x a screen column. Returns 0 = the plane's own pixel (not
+   the fire's line, or the shown copy), 1 = *px. */
+static int fire_px(const GVDP *v, int line, int hs, int x, PlanePx *px)
+{
+    if (!s_fire.valid || WS_MARGIN <= WS_MARGIN_16_9 || line < 0 || line >= s_fire.n) return 0;
+    int want = s_fire.want[line], d = (hs - want) & 0x3FF;
+    if (d >= 512) d -= 1024;
+    int base = want + d - s_fire.xoff;
+    if (x >= base && x < base + FIRE_W) return 0;
+    *px = PlanePx{ 0, 0, 0 };
+    for (int i = 0; i < s_fire.nmore; i++) {
+        int k = x - (s_fire.more[i][line] + d);
+        if (k < 0 || k >= FIRE_W) continue;
+        int ax = (k - s_fire.xoff) & 1023, ay = (line + (v->vsram[0] & 0x7FF)) & 255;
+        uint32_t at = ((uint32_t)(v->reg[2] & 0x38) << 10) + (uint32_t)((ay >> 3) * 128 + (ax >> 3)) * 2u;
+        *px = pattern_px(v, (uint16_t)(v->vram[(uint16_t)at] << 8 | v->vram[(uint16_t)(at + 1u)]), ax & 7, ay & 7);
+        break;
+    }
+    return 1;
+}
 
 static PlanePx pattern_px(const GVDP *v, uint16_t word, int fx, int fy)
 {
@@ -518,21 +592,31 @@ static PlanePx pattern_px(const GVDP *v, uint16_t word, int fx, int fy)
 /* the plane x (unwrapped: the facade's own coordinates) a line's scroll word puts at screen x */
 static int street_x(int hs, int x)
 {
-    int L = (-hs) & 0x3FF;
+    int L = (-hs) & 0x3FF;     /* the 4:3 view's left: inside the facade, -256..767 */
     if (L >= 768) L -= 1024;
     return L + x;
 }
 
 /* plane B as the wide view shows it at screen (x, y): the plane's cell, or the folded one; *fold
-   -1 left, 1 right, 0 none. The line's scroll word `hs` (the game's, or high_fps's interpolated). */
+   -n n segments left, n right, 0 none. The line's scroll word `hs` (the game's, or high_fps's interpolated). */
 static uint16_t street_bword(const GVDP *v, uint32_t base_b, int hs, int vs, int x, int y, int *fold, int *px, int *py,
                              int skew = 0)
 {
     int X = street_x(hs, x);
     *fold = 0;
     if (y >= 0 && y < 224) {
-        if (X < s_st.lo[y]) { X += s_st.dl[y] + skew; *fold = -1; }
-        else if (X >= s_st.hi[y]) { X += s_st.dr[y] - skew; *fold = 1; }
+        /* the nearest segment whose own range holds the point (the first at 16:9's margins) */
+        if (X < s_st.lo[y]) {
+            int i = 0;
+            while (i + 1 < STREET_FOLDS && X + s_st.dl[i][y] < s_st.lo[y]) i++;
+            X += s_st.dl[i][y] + skew;
+            *fold = -1 - i;
+        } else if (X >= s_st.hi[y]) {
+            int i = 0;
+            while (i + 1 < STREET_FOLDS && X + s_st.dr[i][y] >= s_st.hi[y]) i++;
+            X += s_st.dr[i][y] - skew;
+            *fold = 1 + i;
+        }
     }
     int PX = X & 1023, PY = (y + vs) & 255;
     *px = PX;
@@ -542,7 +626,7 @@ static uint16_t street_bword(const GVDP *v, uint32_t base_b, int hs, int vs, int
         for (int k = 0; k < 4; k++) {
             int dx = cx - s_st.slot_col[k], dy = cy - s_st.slot_row[k];
             if (dx < 0 || dx >= SIGN_W || dy < 0 || dy >= SIGN_H) continue;
-            int state = *fold < 0 ? s_st.left_state[k] : s_st.right_state[k];
+            int state = *fold < 0 ? s_st.left_state[-*fold - 1][k] : s_st.right_state[*fold - 1][k];
             /* Stage1_DrawSignPanel: the source long of two cells + $23122312 */
             uint32_t at = s_st.slot_src[k][(state >> 3) & 1] + (uint32_t)dy * 0xD8u + (uint32_t)(dx & ~1) * 2u;
             uint32_t cells = m32(at) + 0x23122312u;
@@ -566,6 +650,8 @@ static StreetPx street_px(const GVDP *v, int hs_a, int hs_b, int x, int y, int s
     uint16_t aw = (uint16_t)(v->vram[(uint16_t)(base_a + (uint32_t)((ay >> 3) * 128 + (ax >> 3)) * 2u)] << 8 |
                              v->vram[(uint16_t)(base_a + (uint32_t)((ay >> 3) * 128 + (ax >> 3)) * 2u + 1u)]);
     PlanePx a = pattern_px(v, aw, ax & 7, ay & 7);
+    PlanePx fire;
+    if (fire_px(v, y, hs_a, x, &fire)) a = fire;
     int px, py;
     uint16_t bw = street_bword(v, base_b, hs_b, vs_b, x, y, &r.fold, &px, &py, skew);
     PlanePx b = pattern_px(v, bw, px & 7, py & 7);
@@ -666,7 +752,7 @@ extern "C" void ws_vcol_clear_all(void)
      to those of the window s px on; a period's score the mean D at its multiples, weighted by their
      overlap; P the smallest whole period within 8% of D's median (+0.002) of the best score,
      refined to 1/50 px at the lowest score within a pixel of it;
-   - a pixel up to RASTER_REACH px past the span: the weighted majority of the span's pixels X +- s,
+   - a pixel up to raster_reach() px past the span: the weighted majority of the span's pixels X +- s,
      s the multiples of 4 (the dither's phase) nearest k P, each weighted by its closeness to k P
      (CRAM index and priority together).
    Drawn through the host sprite layer (ws_draw's draw_line calls ws_raster_line), composited with
@@ -677,7 +763,11 @@ extern "C" void ws_vcol_clear_all(void)
 #define RASTER_GAP_CELLS   12
 #define RASTER_MIN_OVERLAP 32
 #define RASTER_P_MIN       6
-#define RASTER_REACH       64
+#define RASTER_REACH       64    /* px continued past a span at 16:9 ... */
+#define RASTER_REACH_MAX   (2 * WS_MARGIN_MAX + 24)
+static int raster_reach(void) { return WS_MARGIN <= WS_MARGIN_16_9 ? RASTER_REACH : 2 * WS_MARGIN + 24; }   /* ... and wider (a
+                                    render camera at a map's end shows both margins on one side: the clouds) */
+#define RASTER_ROUND_GAP   20    /* cells: a row whose widest gap is less is drawn all round its plane (wide views) */
 
 #define RASTER_SEAM_PROBE  32   /* px each side of a whole row's wrap compared with its period (raster_model) */
 
@@ -696,7 +786,9 @@ static int raster_scene(void)
     uint16_t sec = m16(RAM_SECTION);
     for (uint16_t s : k_raster_sections)
         if (s == sec) return 1;
-    return 0;
+    /* the clouds start in the flight's tunnel (plane B, behind the streamed clouds): its light ends past
+       what 16:9 shows */
+    return sec == 0x2300u && WS_MARGIN > WS_MARGIN_16_9;
 }
 
 struct RasterGeom { const GVDP *v; uint32_t base; int wc, w, h; };
@@ -780,6 +872,17 @@ static int raster_span(const RasterGeom &g, int Y, int X0, int *L, int *R)
     for (int c = c0, step = 0; step < g.wc; step++, c++) {
         if (raster_art(g, c, Y)) { hi = c; gap = 0; }
         else if (++gap > RASTER_GAP_CELLS) break;
+    }
+    if (WS_MARGIN > WS_MARGIN_16_9 && hi - lo + 1 < g.wc) {
+        /* separate pictures all the way round (the card hall's rail: a suit every 256 px, 128 px apart): the
+           plane's own wrap goes on with them, their row is no repeating pattern */
+        int widest = 0;
+        gap = 0;
+        for (int c = 0; c < 2 * g.wc && widest < RASTER_ROUND_GAP; c++) {
+            gap = raster_art(g, c, Y) ? 0 : gap + 1;
+            widest = std::max(widest, gap);
+        }
+        if (widest < RASTER_ROUND_GAP) return 2;
     }
     if (lo == INT_MIN || hi == INT_MIN) return 0;
     if (hi - lo + 1 >= g.wc) return 2;
@@ -865,8 +968,9 @@ struct RasterModel {
     int L, R;                     /* the span, unwrapped (as found around the line's X0) */
     double P;                     /* 0: too short to fit, nothing continued */
     int seam;                     /* [0, w): a row with art all round whose period breaks at the plane's wrap */
-    uint8_t left[RASTER_REACH];   /* plane x L-1-j: raster_px's form */
-    uint8_t right[RASTER_REACH];  /* plane x R+j */
+    int reach;                    /* px kept each side */
+    uint8_t left[RASTER_REACH_MAX];   /* plane x L-1-j: raster_px's form */
+    uint8_t right[RASTER_REACH_MAX];  /* plane x R+j */
 };
 
 /* plane x X past [L, R): the span's pixels at the multiples of P, by weighted vote */
@@ -899,7 +1003,23 @@ static std::unordered_map<uint64_t, std::unique_ptr<RasterModel>> s_raster_model
 static void raster_models_trim(void) { if (s_raster_models.size() > 4096) s_raster_models.clear(); }
 static uint64_t s_raster_fits;
 
+static const RasterModel *raster_model_of(const RasterGeom &g, int Y, int L, int R);
+
+/* a row's fit, looked up once a pass (its content hashed): every line and column that meets it asks */
 static const RasterModel *raster_model(const RasterGeom &g, int Y, int L, int R)
+{
+    struct Memo { uint32_t pass; const GVDP *v; uint32_t base; int Y, L, R, reach; const RasterModel *m; };
+    static Memo memo[1024];
+    if (g.v != s_rt_v) raster_pass(g.v);
+    Memo &e = memo[((uint32_t)Y & 255u) | (g.base >> 13 & 1u) << 8 | ((uint32_t)(L ^ R) & 1u) << 9];
+    if (e.pass == s_rt_pass && e.v == g.v && e.base == g.base && e.Y == Y && e.L == L && e.R == R && e.reach == raster_reach())
+        return e.m;
+    const RasterModel *m = raster_model_of(g, Y, L, R);
+    e = { s_rt_pass, g.v, g.base, Y, L, R, raster_reach(), m };
+    return m;
+}
+
+static const RasterModel *raster_model_of(const RasterGeom &g, int Y, int L, int R)
 {
     /* the row's content: each cell's word and the 4 pattern bytes of its pixel row */
     uint64_t h = 1469598103934665603ull;
@@ -917,17 +1037,32 @@ static const RasterModel *raster_model(const RasterGeom &g, int Y, int L, int R)
     mix(&g.wc, sizeof g.wc);
     mix(&L, sizeof L);
     mix(&R, sizeof R);
+    const int reach = raster_reach();
+    mix(&reach, sizeof reach);
     auto it = s_raster_models.find(h);
     if (it != s_raster_models.end()) return it->second.get();
+    /* the clouds ($2300) draw over the tunnel's plane a few columns a frame, every row new each time: past the
+       section's first second a frame fits 6 rows at most, the others left as the plane has them (behind the
+       clouds by then; a streamed map's scene, so nothing but the picture reads this) */
+    if (m16(RAM_SECTION) == 0x2300u) {
+        static uint32_t scene_frames, budget_pass, spent;
+        static uint64_t last_frame;
+        if (s_frame > last_frame + 60) scene_frames = 0;
+        if (s_frame != last_frame) { last_frame = s_frame; scene_frames++; }
+        if (budget_pass != s_rt_pass) { budget_pass = s_rt_pass; spent = 0; }
+        static const RasterModel none = {};
+        if (scene_frames > 60 && ++spent > 6) return &none;
+    }
     uint8_t row[1024];
     for (int X = 0; X < g.w; X++) row[X] = raster_px(g, X, Y);
     std::unique_ptr<RasterModel> m(new RasterModel());
     m->L = L;
     m->R = R;
+    m->reach = reach;
     std::vector<uint8_t> s((size_t)(R - L));
     for (int X = L; X < R; X++) s[(size_t)(X - L)] = row[((X % g.w) + g.w) % g.w] & 0x3F;
     m->P = raster_fit(s.data(), R - L);
-    for (int j = 0; j < RASTER_REACH; j++) {
+    for (int j = 0; j < reach; j++) {
         m->left[j] = m->P > 0 ? raster_vote(row, g.w, L, R, m->P, L - 1 - j) : 0;
         m->right[j] = m->P > 0 ? raster_vote(row, g.w, L, R, m->P, R + j) : 0;
     }
@@ -985,7 +1120,15 @@ static RasterLine raster_line_row(const RasterGeom &g, int Y, int X0, int x0, in
     /* the 4:3 view: x 0-319, but for x 0-15 where the game covers them (Spr_MaskLeftColumn, g_SceneFixedSpr:
        the spotted room, whose picture starts under the cover at its left end) */
     int cover = m8(0xFFF4E8u) ? 16 : 0;
-    if (!(L <= v0 + cover && R >= v0 + 320 && (L > v0 + x0 || R < v0 + x1))) return rl;
+    int slack = 0;
+    if (fit && WS_MARGIN > WS_MARGIN_16_9 && (L > v0 + cover || R < v0 + 320)) {
+        /* a wide view sees far past a row whose last ring (the tube, the lab's arches) or whose end under
+           another column's V-scroll (the spotted room) is up to a period inside the 4:3 view: continued too */
+        const RasterModel *m = raster_model(g, Y, L, R);
+        slack = m->P > 0 ? (int)m->P + 8 : 0;
+        if (slack && m16(RAM_SECTION) == 0x2300u) slack = std::max(slack, 160);   /* the tunnel's light, its beams a few px apart */
+    }
+    if (!(L <= v0 + cover + slack && R >= v0 + 320 - slack && (L > v0 + x0 || R < v0 + x1))) return rl;
     rl.on = 1;
     rl.v0 = v0;
     rl.L = L;
@@ -1003,13 +1146,13 @@ static int raster_at(const RasterLine &rl, int x, uint8_t *px)
     int Xu = rl.v0 + x;
     if (Xu < rl.m->L) {
         int j = rl.m->L - 1 - Xu;
-        if (j >= RASTER_REACH) return 0;
+        if (j >= rl.m->reach) return 0;
         *px = rl.m->left[j];
         return 1;
     }
     if (Xu >= rl.m->R) {
         int j = Xu - rl.m->R;
-        if (j >= RASTER_REACH) return 0;
+        if (j >= rl.m->reach) return 0;
         *px = rl.m->right[j];
         return 1;
     }
@@ -1034,11 +1177,13 @@ static uint16_t s_line_vval[224][WS_NCOL][2];
 enum { RV_ENGINE, RV_LOGIC, RV_LINES };   /* whose V-scroll: the engine's now, vscroll_at's, ws_line's record */
 
 /* A line's resolver: each plane's rows as this line meets them (a 2-cell column scene meets several) */
+#define RLV_ROWS 48   /* a wide view's V-scroll columns meet a row each and more */
 struct RasterLineView {
     const GVDP *v;
+    int sh;                                            /* the render camera's shift, in the scroll words read */
     int mode, fit, line, x0, x1, hs[2], X0[2], n[2];   /* fit: the scene is continued (its rows fitted) */
     RasterGeom g[2];
-    RasterLine rows[2][8];
+    RasterLine rows[2][RLV_ROWS];
 };
 
 /* the V-scroll screen x is drawn with (2-cell columns: the margins' fills, else the clamp) */
@@ -1060,9 +1205,10 @@ static int raster_vs(const RasterLineView &lv, int plane, int x)
     return vs[(col < 0 ? 0 : 38) + plane] & 0x3FF;
 }
 
-static void rlv_init(RasterLineView &lv, const GVDP *v, int mode, int line, int x0, int x1)
+static void rlv_init(RasterLineView &lv, const GVDP *v, int mode, int line, int x0, int x1, int sh = 0)
 {
     lv.v = v;
+    lv.sh = sh;
     lv.mode = mode;
     lv.fit = mode != RV_LINES || raster_scene();
     lv.line = line;
@@ -1071,7 +1217,7 @@ static void rlv_init(RasterLineView &lv, const GVDP *v, int mode, int line, int 
     for (int p = 0; p < 2; p++) {
         lv.g[p] = raster_geom(v, p);
         lv.hs[p] = raster_hs(v, p, line);
-        lv.X0[p] = (160 - lv.hs[p]) & (lv.g[p].w - 1);
+        lv.X0[p] = (160 - sh - lv.hs[p]) & (lv.g[p].w - 1);
         lv.n[p] = 0;
     }
 }
@@ -1080,8 +1226,9 @@ static const RasterLine &rlv_row(RasterLineView &lv, int p, int Y)
 {
     for (int i = 0; i < lv.n[p]; i++)
         if (lv.rows[p][i].Y == Y) return lv.rows[p][i];
-    int i = lv.n[p] < 8 ? lv.n[p]++ : 7;
+    int i = lv.n[p] < RLV_ROWS ? lv.n[p]++ : RLV_ROWS - 1;
     lv.rows[p][i] = raster_line_row(lv.g[p], Y, lv.X0[p], lv.x0, lv.x1, lv.fit);
+    lv.rows[p][i].v0 += lv.sh;   /* from the 4:3 view's left to the drawn line's x 0 */
     return lv.rows[p][i];
 }
 
@@ -1090,14 +1237,15 @@ static const RasterLine &rlv_row(RasterLineView &lv, int p, int Y)
 static int raster_pixel(RasterLineView &lv, int x, int *idx, int *hi)
 {
     uint8_t px[2];
-    int sub = 0;
+    int sub = 0, Y[2], cont[2];
     for (int p = 0; p < 2; p++) {
-        const RasterGeom &g = lv.g[p];
-        int Y = (lv.line + raster_vs(lv, p, x)) & (g.h - 1);
-        const RasterLine &rl = rlv_row(lv, p, Y);
-        if (raster_at(rl, x, &px[p])) sub = 1;
-        else px[p] = raster_px(g, x - lv.hs[p], Y);
+        Y[p] = (lv.line + raster_vs(lv, p, x)) & (lv.g[p].h - 1);
+        cont[p] = raster_at(rlv_row(lv, p, Y[p]), x, &px[p]);
+        sub |= cont[p];
     }
+    if (!sub) return 0;   /* the planes as they are: the callers use nothing more */
+    for (int p = 0; p < 2; p++)
+        if (!cont[p]) px[p] = raster_px(lv.g[p], x - lv.hs[p], Y[p]);
     int a = px[0], b = px[1];
     int ao = (a & 15) != 0, bo = (b & 15) != 0, ah = (a & 0x40) != 0, bh = (b & 0x40) != 0;
     if (ao && ah) *idx = a & 0x3F;
@@ -1120,6 +1268,11 @@ extern "C" void ws_raster_line(const GVDP *v, const GVDPSpriteLayer *layer)
     int line = layer->line;
     if (!g_opt.widescreen || !g_ws_view.margin || line < 0 || line >= 224) return;
     if (!raster_scene() || (v->reg[12] & 0x08)) return;   /* shadow/highlight: none of the four */
+    if (WS_MARGIN > WS_MARGIN_16_9) {   /* drawn into the planes themselves (raster_planes, the plane hook) */
+        if (v == vdp())
+            for (int ox = 0; ox < layer->total && ox < GVDP_MAX_WIDTH; ox++) s_rs_sprite[line][ox] = layer->opaque[ox];
+        return;
+    }
     if (v != s_rs_last_v || line <= s_rs_last_line) raster_pass(v);   /* a frame begins */
     s_rs_last_v = v;
     s_rs_last_line = line;
@@ -1259,6 +1412,29 @@ static void content_bars(const Planes &p, int m, int *bar_l, int *bar_r)
 {
     *bar_l = *bar_r = 0;
     raster_pass(vdp());   /* R38: the rows as they stand (pixel_drawn) */
+    if (m > WS_MARGIN_16_9) {
+        /* the same test a cell at a time (a pixel's answer is its two cells'), as 880 px a line would cost
+           most of a frame's time pixel by pixel */
+        for (int y = 0; y < 224; y++) {
+            int hs[2] = { hscroll_at(p, 0, y), hscroll_at(p, 1, y) };
+            auto left_in_cell = [&](int x, int out) {   /* px to the next cell, going out (-1 left, 1 right) */
+                int n = 8;
+                for (int pl = 0; pl < 2; pl++) {
+                    int in = (x - hs[pl]) & 7;
+                    n = std::min(n, out < 0 ? in + 1 : 8 - in);
+                }
+                if (p.vcol) n = std::min(n, out < 0 ? (x & 15) + 1 : 16 - (x & 15));
+                return n;
+            };
+            if (pixel_drawn(p, 0, y))
+                for (int x = -1; x >= -m + *bar_l; x -= left_in_cell(x, -1))
+                    if (!pixel_drawn(p, x, y)) { *bar_l = m + x + 1; break; }
+            if (pixel_drawn(p, 319, y))
+                for (int x = 320; x < 320 + m - *bar_r; x += left_in_cell(x, 1))
+                    if (!pixel_drawn(p, x, y)) { *bar_r = 320 + m - x; break; }
+        }
+        return;
+    }
     for (int y = 0; y < 224; y++) {
         if (pixel_drawn(p, 0, y))
             for (int x = -1; x >= -m + *bar_l; x--)
@@ -1336,33 +1512,17 @@ static int hud_move(int side, int m)
     }
 }
 
-/* the HUD item's x move with its game x: a pinned item keeps off a 9-bit 0 as every moved sprite does
-   (sprite_move): player 2's panel has a piece at VDP x 472 that +40 put on $200, masking every later
-   sprite on its lines (playtest 2026-12-16 item 5: player 2's score and health bar gone, the sprites
-   behind them on y 8-32). One px back toward where it was. */
-static int hud_move_x(int side, uint16_t x, int m)
-{
-    int d = hud_move(side, m);
-    if (d && (x & 0x1FF) && !((x + d) & 0x1FF)) d += d < 0 ? 1 : -1;
-    return d;
-}
-
 /* A sprite's move for the frame (VDP x word `x`, HUD item `side`): the HUD pinned (hud_move), the
    cover to the wide view's left edge, the rest with the render camera; a sprite at the VDP's x 0
    stays (it masks the line: the hardware rule, kept). The VDP table's sprites (shift_vram) and the
    host table's (host_view) alike. */
 static int sprite_move(int side, uint16_t x, int m, int shift)
 {
-    if (side) return hud_move_x(side, x, m);
     if (!(x & 0x1FF)) return 0;
-    int d = -shift;
-    /* nor does a moved sprite land on x 0 (9 bits: 0 or $200): it would mask the rest of its lines,
-       which the 4:3 frame never did (R40, 2026-12-03: the mushroom forest's boss, the view at its
-       right end shifted 39 px, a sprite parked at x 39 masked the lines of a thug in the centre on 7
-       frames: fb_centre unequal). One px back toward where it was: off screen all the same (x 1 is
-       screen -127, x $201 past the wide right edge). */
-    if (d && !((x + d) & 0x1FF)) d += d < 0 ? 1 : -1;
-    return d;
+    /* a moved sprite may land on x 0 ($200): in the wide view's signed x (drawn_x, gvdp_wide.h) that is a
+       place like any other, and only the masking word masks (before it, R40 and playtest 2026-12-16 item 5
+       kept every moved sprite 1 px off it: a sprite there hid the later ones of its lines) */
+    return side ? hud_move(side, m) : -shift;
 }
 
 
@@ -1465,7 +1625,13 @@ static void journal_restore(void)
 static int s_host_m, s_host_shift;
 static const bool s_plant_host = getenv("BR_WS_PLANT_HOST") && *getenv("BR_WS_PLANT_HOST") == '1';
 
-static uint16_t moved_x(uint16_t x, int d) { return (uint16_t)((x & ~0x3FFu) | ((unsigned)((x & 0x3FF) + d) & 0x3FFu)); }
+/* the x word a sprite of the game's x word `x` is drawn with, moved by d: signed (gvdp_wide.h), the
+   hardware's masking x 0 kept as the masking word */
+static uint16_t drawn_x(uint16_t x, int d)
+{
+    if (!(x & 0x1FF)) return (uint16_t)GVDP_WIDE_X_MASK;
+    return (uint16_t)(int16_t)(gvdp_wide_from10(x) + d);
+}
 
 /* The diagnostic BR_WS_HOST_MIRROR=1 (with unlimited_sprites): every VDP table sprite that is not the
    HUD and not at x 0 is drawn again from the host table, behind itself. Its twin is the VDP table
@@ -1485,7 +1651,7 @@ static unsigned s_nghost;   /* the game-over snow's deleted flakes after the hos
    16:9-gameplay the side flakes start past the wide view's right edge (0058D4.c, R20's ws_place_x)
    and the kill windows are the wide view's. Plain 16:9 must keep the game's state the cartridge's
    (online, each player picks 4:3 or 16:9 for themselves), so here the host draws what the gameplay
-   mode shows: each side flake 40 px right of where the game has it, and a flake the game deletes
+   mode shows: each side flake a margin right of where the game has it, and a flake the game deletes
    at its 4:3 window's left edge keeps moving on the screen until it leaves the wide view. The
    flakes are named when the game makes them (Op4_ChildAddY at $4953A / $49548: ws_snow_spawn), each
    display-list entry by the object running when it was added (ws_snow_add), and the walk's pieces
@@ -1504,15 +1670,15 @@ struct SnowFlake {
 };
 struct SnowGhost { int vx, vy, age, n; SprHostPiece pc[8]; };
 }
-static constexpr int SNOW_DX = WS_MARGIN;   /* the side flakes: as far past the wide edge as 330 is past 320 */
+#define SNOW_DX WS_MARGIN   /* the side flakes: as far past the wide edge as 330 is past 320 */
 static std::vector<SnowFlake> s_snow;
 static std::vector<SnowGhost> s_ghost;
 static uint64_t s_snow_walk;
 static int s_snow_active;           /* this walk's (and the frame drawn from it) */
 static int s_snow_cur = -1;         /* the node being walked: its flake, or -1 */
-static int8_t s_snow_piece_dx[512]; /* the walk's pieces (table then host order): x added */
-static int8_t s_snow_vdp_dx[80];    /* by VDP table entry */
-static int8_t s_snow_host_dx[256];  /* by host table piece */
+static int16_t s_snow_piece_dx[512]; /* the walk's pieces (table then host order): x added */
+static int16_t s_snow_vdp_dx[80];   /* by VDP table entry */
+static int16_t s_snow_host_dx[256];  /* by host table piece */
 static unsigned s_snow_npieces;
 struct SnowAdd { uint16_t entry; uint32_t owner; };
 static std::vector<SnowAdd> s_snow_adds;
@@ -1604,7 +1770,7 @@ extern "C" void ws_snow_piece(int walk_index, int16_t sx, int16_t sy, uint16_t v
         if (f.ncur < 8) f.cur[f.ncur++] = { vy, size, 0, attr, (uint16_t)(vx + dx) };
     }
     if (walk_index >= 0 && walk_index < 512) {
-        s_snow_piece_dx[walk_index] = (int8_t)dx;
+        s_snow_piece_dx[walk_index] = (int16_t)dx;
         if ((unsigned)walk_index + 1 > s_snow_npieces) s_snow_npieces = (unsigned)walk_index + 1;
     }
 }
@@ -1672,16 +1838,19 @@ static void host_view(const SprHostPiece *in, SprHostPiece *out, unsigned n)
     unsigned nshown = s_snow_active ? spr_host_shown(&shown) : 0;
     for (unsigned i = 0; i < n; i++) {
         out[i] = in[i];
-        if (s_plant_host) continue;
+        if (s_plant_host) { if (s_host_m) out[i].x = drawn_x(in[i].x, 0); continue; }
         int d = sprite_move(hud_side_attr(in[i].attr), in[i].x, s_host_m, s_host_shift);
         if (i < nshown && i < 256) d += s_snow_host_dx[i];
-        if (d) out[i].x = moved_x(in[i].x, d);
+        if (!s_host_m) { if (d) out[i].x = (uint16_t)((in[i].x & ~0x3FFu) | ((unsigned)(in[i].x + d) & 0x3FFu)); }
+        else if (s_nghost && i >= n - s_nghost) out[i].x = (uint16_t)(in[i].x + d);   /* a deleted flake: signed already */
+        else out[i].x = drawn_x(in[i].x, d);
     }
 }
 
 static void shift_vram(int m, int shift, const Planes &p)
 {
     s_nspr = 0;
+    gvdp_wide_set_signed_x(m != 0);   /* kept until the next frame: high_fps draws from this one's words */
     GVDP *v = vdp();
     memcpy(s_hs_orig, &v->vram[(uint16_t)p.hbase], sizeof s_hs_orig);
     s_hs_saved = 1;
@@ -1703,7 +1872,7 @@ static void shift_vram(int m, int shift, const Planes &p)
             mp.link = 0;
             mp.attr = vram16(e + 4u);
             int sdx = s_snow_active && link < 80 ? s_snow_vdp_dx[link] : 0;   /* its twin's game-over flake move too */
-            mp.x = (uint16_t)((x & ~0x3FFu) | ((unsigned)(x + sdx) & 0x3FFu));
+            mp.x = (uint16_t)((x + sdx) & 0x3FFu);   /* the game's form: host_view moves it as its twin */
             s_mirror_twin[s_nmirror++] = (uint16_t)e;
         }
         /* the control: one HUD item pinned n px off its place (E3's HUD check must see it):
@@ -1713,17 +1882,16 @@ static void shift_vram(int m, int shift, const Planes &p)
         static const int plant_kind = getenv("BR_WS_PLANT_HUD_KIND") ? atoi(getenv("BR_WS_PLANT_HUD_KIND")) : 1;
         if (side == plant_kind && m) d += plant_hud;
         if (s_snow_active && !side && link < 80) d += s_snow_vdp_dx[link];   /* the game-over side flakes */
+        uint16_t word = drawn_x(x, d);
         if (d || (side && side != 3)) {   /* every HUD item kept for the check, moved or not */
-            int xs = (int)(x & 0x3FF) + d;
             s_spr_at[s_nspr] = (uint16_t)e;
             s_spr_y[s_nspr] = vram16(e);
             s_spr_x[s_nspr] = x;
             s_spr_side[s_nspr] = side;
-            s_spr_want[s_nspr] = (uint16_t)xs;
+            s_spr_want[s_nspr] = (uint16_t)(gvdp_wide_from10(x) + d);
             s_nspr++;
-            /* the VDP reads 9 bits: an x pushed outside them is off the wide view's 512 (sprites_lost) */
-            if (d) pw16(e + 6u, (uint16_t)((x & ~0x3FFu) | ((unsigned)xs & 0x3FFu)));
         }
+        if (word != x) pw16(e + 6u, word);
         link = v->vram[(uint16_t)(e + 3)] & 0x7F;
         if (!link || link >= 80) break;
     }
@@ -1837,6 +2005,10 @@ static void check_plane(const Planes &p, const Layer &l, int plane, int m, int s
     static uint8_t seen[128][128];
     memset(seen, 0, sizeof seen);
     int x0 = -m + shift + bar_l, x1 = 320 + m + shift - bar_r;
+    if (m > WS_MARGIN_16_9) {   /* what the name table holds; past it the far margins are the map's by construction */
+        x0 = std::max(x0, -80);
+        x1 = std::min(x1, 400);
+    }
     int pw = p.wcells * 8, ph = p.hcells * 8;
     bool streamed = l.valid && l.plane == plane;
     int lx0 = streamed ? layer_plane_x0(p, l) : 0, lines = 0, apart = 0;
@@ -1925,12 +2097,17 @@ static void check_plane(const Planes &p, const Layer &l, int plane, int m, int s
         }
 }
 
+static int s_planes_streamed;   /* the frame's planes are a streamed map's (ws_frame_check) */
 /* The planes drawn whole: every 8-px column of every line the wide columns show (outside the bars)
    shows something drawn on one plane, or the 4:3 edge of that line shows nothing either (the
    backdrop goes on). */
 static void check_whole(const Planes &p, int m, int shift, int bar_l, int bar_r)
 {
     int x0 = -m + shift + bar_l, x1 = 320 + m + shift - bar_r;
+    if (m > WS_MARGIN_16_9 && s_planes_streamed) {   /* a streamed map past the name table: the far margins */
+        x0 = std::max(x0, -WS_MARGIN_16_9);
+        x1 = std::min(x1, 320 + WS_MARGIN_16_9);
+    }
     for (int y = 0; y < 224; y++) {
         int edge_l = pixel_drawn(p, 0, y), edge_r = pixel_drawn(p, 319, y);
         for (int x = x0; x < x1; x += 8) {
@@ -2023,14 +2200,14 @@ static void check_street(const Planes &p, int m, int shift)
         for (int n = 0; n < 80; n++) {
             uint32_t e = sat + (uint32_t)link * 8u;
             if ((vram16(e + 4u) >> 13 & 3) == 3)
-                st_op_box((vram16(e + 6u) & 0x1FF) - 128, (vram16(e) & 0x1FF) - 128, v->vram[(uint16_t)(e + 2u)], fx0);
+                st_op_box(gvdp_wide_x(vram16(e + 6u)) - 128, (vram16(e) & 0x1FF) - 128, v->vram[(uint16_t)(e + 2u)], fx0);
             link = v->vram[(uint16_t)(e + 3)] & 0x7F;
             if (!link || link >= 80) break;
         }
         const SprHostPiece *hp;
         unsigned nh = spr_host_drawn(&hp);
         for (unsigned k = 0; k < nh; k++)
-            if ((hp[k].attr >> 13 & 3) == 3) st_op_box((hp[k].x & 0x1FF) - 128, (hp[k].y & 0x1FF) - 128, hp[k].size, fx0);
+            if ((hp[k].attr >> 13 & 3) == 3) st_op_box(gvdp_wide_x(hp[k].x) - 128, (hp[k].y & 0x1FF) - 128, hp[k].size, fx0);
     }
     int x0 = -m + shift, x1 = 320 + m + shift;
     for (int y = 0; y < 224 && y < h; y++) {
@@ -2108,6 +2285,9 @@ static void check_raster(const Layer &l, int m, int shift, int bar_l, int bar_r)
                 /* art exactly the 4:3 view, both ends at its edges: a picture drawn for the 320-px screen
                    (the Freeze arena's back, the Hatter's starfield), whose end R16's bars are for */
                 if (raster_row_43(lv.g[p], Y, lv.X0[p])) continue;
+                /* the beam ship's light ($2401, plane A) is a thing in the sky: it ends where it ends, seen past
+                   16:9 even while it covers the 4:3 view */
+                if (WS_MARGIN > WS_MARGIN_16_9 && p == 0 && m16(RAM_SECTION) == 0x2401u) continue;
                 /* the other plane in front, opaque there (high, or plane A over a low B): the missing
                    art would not show (the Freeze arena's back, plane B, 320 px under plane A's grid) */
                 int q = 1 - p;
@@ -2148,16 +2328,16 @@ static void check_raster(const Layer &l, int m, int shift, int bar_l, int bar_r)
     }
 }
 
-/* lost: a sprite the wide view shows whose x the VDP's 9 bits can't hold; the HUD: each panel
+/* lost: a sprite the wide view shows that is not drawn at its place; the HUD: each panel
    piece at its side's edge (x moved by the margin from the game's) */
 static void check_sprites(int m, bool hud_hidden)
 {
     for (int k = 0; k < s_nspr; k++) {
-        int want = s_spr_want[k];
+        int want = (int16_t)s_spr_want[k];
         uint8_t size = vdp()->vram[(uint16_t)(s_spr_at[k] + 2u)];
         int w = ((size >> 2) + 1) * 8;
         int vl = 128 - m, vr = 448 + m;
-        if ((want < 0 || want > 0x1FF) && want + w > vl && want < vr) {
+        if (gvdp_wide_x(vram16(s_spr_at[k] + 6u)) != want && want + w > vl && want < vr) {
             g_enh.ws.sprites_lost++;
             note_error(s_first_lost, "sprite at %04X x %d", s_spr_at[k], want - 128);
         }
@@ -2169,8 +2349,8 @@ static void check_sprites(int m, bool hud_hidden)
         int side = s_spr_side[k];
         if (!side || side == 3) continue;
         seen[side] = true;
-        int game_x = s_spr_x[k] & 0x3FF, drawn = vram16(s_spr_at[k] + 6u) & 0x3FF;
-        if (((drawn - game_x - hud_move_x(side, (uint16_t)s_spr_x[k], m)) & 0x3FF) != 0) {
+        int game_x = gvdp_wide_from10(s_spr_x[k]), drawn = gvdp_wide_x(vram16(s_spr_at[k] + 6u));
+        if (drawn - game_x - hud_move(side, m) != 0) {
             bad = true;
             note_error(s_first_hud, "HUD sprite (item %d) at %04X x %d, the game's %d", side, s_spr_at[k], drawn - 128,
                        game_x - 128);
@@ -2212,7 +2392,7 @@ static void hud_pixels(int m, F fn)
         if (side && side != 3) {
             uint8_t size = v->vram[(uint16_t)(e + 2u)];
             int wc = ((size >> 2) & 3) + 1, hc = (size & 3) + 1;
-            int fx0 = (int)(vram16(e + 6u) & 0x1FF) - 128 + m, y0 = (int)(vram16(e) & 0x1FF) - 128;
+            int fx0 = gvdp_wide_x(vram16(e + 6u)) - 128 + m, y0 = (int)(vram16(e) & 0x1FF) - 128;
             int pal = (attr >> 13) & 3;
             bool hf = (attr & 0x800) != 0, vf = (attr & 0x1000) != 0;
             for (int py = 0; py < hc * 8; py++) {
@@ -2380,10 +2560,10 @@ static void check_host(int m, int shift, int gameplay)
         if (k >= ng && k < ng + nm && k < nd) {   /* the mirror: drawn where its VDP table twin is drawn */
             const SprHostPiece &d = drawn[k];
             uint32_t t = s_mirror_twin[k - ng];
-            if (((d.x ^ vram16(t + 6u)) & 0x3FF) || d.y != vram16(t) || d.attr != vram16(t + 4u)) {
+            if (d.x != vram16(t + 6u) || d.y != vram16(t) || d.attr != vram16(t + 4u)) {
                 g_enh.ws.host_sprites_misplaced++;
                 note_error(s_first_host, "mirror %u x %d, its table twin at %04X x %d (shift %d)", k - ng,
-                           (d.x & 0x3FF) - 128, t, (vram16(t + 6u) & 0x3FF) - 128, shift);
+                           gvdp_wide_x(d.x) - 128, t, gvdp_wide_x(vram16(t + 6u)) - 128, shift);
             }
             continue;
         }
@@ -2396,16 +2576,18 @@ static void check_host(int m, int shift, int gameplay)
         }
         const SprHostPiece &g = game[k], &d = drawn[k];
         int side = hud_side_attr(g.attr);
-        int want = (int)(g.x & 0x3FF) + sprite_move(side, g.x, m, shift) +
-                   (s_snow_active && k < 256 ? s_snow_host_dx[k] : 0);   /* a game-over side flake: 40 right */
-        if ((((int)(d.x & 0x3FF) - want) & 0x3FF) || d.y != g.y || d.size != g.size || d.attr != g.attr) {
+        int want = gvdp_wide_from10(g.x) + sprite_move(side, g.x, m, shift) +
+                   (s_snow_active && k < 256 ? s_snow_host_dx[k] : 0);   /* a game-over side flake: a margin right */
+        if (m && !(g.x & 0x1FF)) want = 0;   /* the masking x */
+        int at = m ? gvdp_wide_x(d.x) : gvdp_wide_from10(d.x);
+        if (at != want || d.y != g.y || d.size != g.size || d.attr != g.attr) {
             g_enh.ws.host_sprites_misplaced++;
-            note_error(s_first_host, "host sprite %u x %d, the game's %d moved %d (shift %d)", k, (d.x & 0x3FF) - 128,
-                       (g.x & 0x3FF) - 128, want - (int)(g.x & 0x3FF), shift);
+            note_error(s_first_host, "host sprite %u x %d, the game's %d moved %d (shift %d)", k, at - 128,
+                       gvdp_wide_from10(g.x) - 128, want - gvdp_wide_from10(g.x), shift);
         }
         int w = ((g.size >> 2) + 1) * 8;
         int vl = 128 - m, vr = 448 + m;
-        if (gameplay && (want < 0 || want > 0x1FF) && want + w > vl && want < vr) {
+        if (gameplay && at != want && want + w > vl && want < vr) {
             g_enh.ws.sprites_lost++;
             note_error(s_first_lost, "host sprite %u x %d", k, want - 128);
         }
@@ -2581,6 +2763,167 @@ static void stream_margins(const Planes &p, const Layer &l)
     s_streamed = 1;
 }
 
+/* ---- the far margins (views past 16:9) --------------------------------------------------------
+   The streamer's 5 blocks a side fill a 64-cell plane: 512 px, all the name table holds. A wider view
+   shows up to 440 px a side (880 with the render camera at a map's end), where the plane would repeat
+   itself. There the plane hook (gvdp_wide.h) draws the streamed plane's margin pixels from the block
+   map: ws_frame_setup copies the map's cells the view can show (far_map: the map may be in RAM, and
+   high_fps draws from the frame after it), and each line takes the pixels at its own scroll, so a line a
+   few px apart (the flight's wobble, an interpolated scroll) moves as in the 4:3 view. Left to the plane
+   as it is: a line scrolled away from the layer (a parallax band: FAR_APART), a plane row outside the
+   streamed ones, and a row whose game-drawn cells are mostly not the map's (the beam ship's plane A,
+   check_plane). The 4:3 view's columns are never touched, nor anything at 16:9. */
+#define FAR_ROWS 64
+#define FAR_COLS (1280 / 8 + 8)
+#define FAR_APART 48             /* px a line may be off the layer's place and still be the layer's */
+struct FarMap {
+    int on, plane, wcells, hcells, shift, vcol;
+    int lx0, col, row, rows, first;   /* first: the map cell of w[][0], from the layer's block column */
+    int d;                            /* the view's left (game x 0) from that block column, px */
+    uint8_t row_ok[FAR_ROWS];
+    uint16_t w[FAR_ROWS][FAR_COLS];
+};
+static FarMap s_far;
+struct Balloon { int on, line, hs, pw; };   /* above `line`, plane A's picture: one lap, at output x [hs, hs + pw) */
+static Balloon s_balloon;
+
+static void far_map(const Planes &p, const Layer &l, int m, int shift)
+{
+    s_far.on = 0;
+    if (m <= WS_MARGIN_16_9 || !l.valid || p.vcol) return;
+    FarMap &f = s_far;
+    f.plane = l.plane;
+    f.wcells = p.wcells;
+    f.hcells = p.hcells;
+    f.shift = shift;
+    f.lx0 = layer_plane_x0(p, l);
+    f.col = l.col;
+    f.row = l.row;
+    f.rows = std::min(std::min(2 * s16at(RAM_LAYER_A + 0x40), p.hcells), FAR_ROWS);
+    int W = l.width * 16;
+    f.d = ((l.x - l.block_col * 16) % W + W) % W;
+    f.first = ((f.d - m + shift) >> 3) - 7;   /* FAR_APART px and the cell the first column cuts */
+    int n = std::min((320 + 2 * m) / 8 + 16, FAR_COLS);
+    for (int r = 0; r < f.rows; r++) {
+        uint32_t at = p.base[l.plane] + (uint32_t)(((l.row + r) & (p.hcells - 1)) * p.wcells) * 2u;
+        int same = 0;
+        for (int c = 0; c < 44; c++)
+            same += vram16(at + (uint32_t)((l.col + c) & (p.wcells - 1)) * 2u) ==
+                    layer_word(l, l.block_col * 2 + c, l.block_row * 2 + r);
+        f.row_ok[r] = same >= 22;
+        if (!f.row_ok[r]) continue;
+        for (int c = 0; c < n; c++)
+            f.w[r][c] = stale_word(layer_word(l, l.block_col * 2 + f.first + c, l.block_row * 2 + r));
+    }
+    for (int r = 0; r < f.rows; r++)
+        for (int c = n; c < FAR_COLS; c++) f.w[r][c] = 0x05FC;
+    f.on = 1;
+}
+
+static int locked_43(void);
+
+/* a plane line's scroll as the engine has it (raster_hs, 10 bits), and a value near `near` with the same low bits */
+static int near_mod(int v, int nearv, int mod)
+{
+    int d = ((v - nearv) % mod + mod) % mod;
+    if (d >= mod / 2) d -= mod;
+    return nearv + d;
+}
+
+static void far_line(const GVDP *v, int line, int total, int offset, uint8_t *plane)
+{
+    const FarMap &f = s_far;
+    int pw = f.wcells * 8;
+    int px0 = (-raster_hs(v, f.plane, line)) & (pw - 1);          /* the plane x at output x 0 */
+    int want = f.lx0 + f.shift, at = near_mod(px0, want, pw);
+    if (abs(at - want) > FAR_APART) return;
+    int rel0 = at - f.lx0 + f.d;                                  /* output x 0, px from the block column */
+    int py = (line + (v->vsram[f.plane] & 0x3FF)) & (f.hcells * 8 - 1);
+    int r = ((py >> 3) - f.row) & (f.hcells - 1);
+    if (r >= f.rows || !f.row_ok[r]) return;
+    int c0 = offset - f.shift, c1 = c0 + 320;                     /* the 4:3 view's columns */
+    for (int ox = 0; ox < total;) {
+        if (ox >= c0 && ox < c1) { ox = c1; continue; }
+        int rel = rel0 + ox - offset, c = (rel >> 3) - f.first, fx = rel & 7;
+        int n = std::min(8 - fx, (ox < c0 ? std::min(c0, total) : total) - ox);
+        uint16_t e = c >= 0 && c < FAR_COLS ? f.w[r][c] : 0x05FC;
+        uint32_t row = (uint32_t)(e & 0x7FF) * 32u + (uint32_t)((e & 0x1000) ? 7 - (py & 7) : (py & 7)) * 4u;
+        uint8_t attr = (uint8_t)(((e >> 9) & 0x30) | ((e >> 8) & 0x80));
+        for (int i = 0; i < n; i++) {
+            int x = (e & 0x0800) ? 7 - (fx + i) : fx + i;
+            uint8_t b = v->vram[(uint16_t)(row + (uint32_t)(x >> 1))];
+            int nib = (x & 1) ? (b & 15) : (b >> 4);
+            plane[ox + i] = (uint8_t)(attr | nib | (nib ? 0x40 : 0));
+        }
+        ox += n;
+    }
+}
+
+/* the raster scenes' rows past the game's art (raster_line_row), into the planes */
+static void raster_planes(const GVDP *v, int line, int total, int offset, uint8_t *const plane[2])
+{
+    if (!raster_scene() || (v->reg[12] & 0x08)) return;
+    if (v != s_rs_last_v || line <= s_rs_last_line) raster_pass(v);   /* a frame begins */
+    s_rs_last_v = v;
+    s_rs_last_line = line;
+    int cover = m8(0xFFF4E8u) ? 16 : 0;
+    int c0 = offset - g_ws_view.shift + cover, c1 = offset - g_ws_view.shift + 320;
+    static RasterLineView lv;
+    rlv_init(lv, v, RV_ENGINE, line, -g_ws_view.margin + g_ws_view.shift, 320 + g_ws_view.margin + g_ws_view.shift, g_ws_view.shift);
+    for (int p = 0; p < 2; p++) {
+        if (s_far.on && s_far.plane == p) continue;   /* a streamed map's */
+        const RasterLine *rl = nullptr;
+        for (int ox = 0; ox < total; ox++) {
+            if (ox == c0) { ox = c1 - 1; continue; }
+            int x = ox - offset;
+            if (!rl || (v->reg[11] & 4)) rl = &rlv_row(lv, p, (line + raster_vs(lv, p, x)) & (lv.g[p].h - 1));
+            if (!rl->on && !(v->reg[11] & 4)) break;
+            uint8_t px;
+            if (!raster_at(*rl, x, &px)) continue;
+            plane[p][ox] = px & 15 ? (uint8_t)((px & 0x3F) | 0x40 | ((px & 0x40) << 1)) : 0;
+            s_rs_painted++;
+        }
+    }
+}
+
+static void plane_hook(const GVDP *v, int line, int total, int offset, uint8_t *plane_a, uint8_t *plane_b)
+{
+    if (!g_ws_view.margin || line < 0 || line >= 224) return;
+    int balloon = s_balloon.on && line < s_balloon.line;
+    if (s_far.on && !(balloon && s_far.plane == 0)) far_line(v, line, total, offset, s_far.plane ? plane_b : plane_a);
+    int c0 = offset - g_ws_view.shift, c1 = c0 + 320;
+    uint8_t *const planes[2] = { plane_a, plane_b };
+    raster_planes(v, line, total, offset, planes);
+    if (m16(RAM_SECTION) == 0x4000u && WS_MARGIN > WS_MARGIN_16_9) {
+        /* the hall's light beams: plane A holds one, 512 px round, each line scrolled to where it starts:
+           that lap only (the wide view would show it again a lap on each side) */
+        int hs = raster_hs(v, 0, line);
+        if (hs >= 512) hs -= 1024;
+        for (int ox = 0; ox < total; ox++)
+            if (ox - offset < hs || ox - offset >= hs + 512) plane_a[ox] = 0;
+    }
+    if (locked_43()) {   /* an arena drawn for the 4:3 screen (R43): the wide view repeats nothing of it past
+                            what 16:9 shows; its sprites go on over the backdrop */
+        for (int ox = 0; ox < total; ox++)
+            if (ox < c0 - WS_MARGIN_16_9 || ox >= c1 + WS_MARGIN_16_9) plane_a[ox] = plane_b[ox] = 0;
+    }
+    if (balloon) {   /* the picture's own lap of the plane only (balloon_unwrap) */
+        int hs = near_mod(raster_hs(v, 0, line), s_balloon.hs, 1024);
+        for (int ox = 0; ox < total; ox++) {
+            if (ox == c0) { ox = c1 - 1; continue; }
+            int x = ox - offset;
+            if (x < hs || x >= hs + s_balloon.pw) plane_a[ox] = 0;
+        }
+    }
+    if (s_st.on && s_fire.valid && line < s_fire.n) {   /* the street's fire: the shown copy only */
+        int hs = raster_hs(v, 0, line);
+        for (int ox = 0; ox < total; ox++) {
+            PlanePx px;
+            if (fire_px(v, line, hs, ox - offset, &px)) plane_a[ox] = px.op ? (uint8_t)(px.idx | 0x40 | (px.hi ? 0x80 : 0)) : 0;
+        }
+    }
+}
+
 /* a journaled word's bytes the game has not written inside the window */
 static void jput(int j, uint16_t w)
 {
@@ -2706,6 +3049,7 @@ static void play_frame(void);   /* R20's measurement (below ws_act) */
 #define RAM_HINT_OPERAND 0xFFE562u   /* g_HIntOperand: the jmp stub's target */
 static void balloon_unwrap(const Planes &p, int m, int shift)
 {
+    s_balloon.on = 0;
     static const bool off = getenv("BR_WS_BALLOON_OFF") && *getenv("BR_WS_BALLOON_OFF") == '1';   /* the control */
     static const bool log = getenv("BR_WS_BALLOON_LOG") && *getenv("BR_WS_BALLOON_LOG") == '1';
     const GVDP *v = vdp();
@@ -2742,6 +3086,13 @@ static void balloon_unwrap(const Planes &p, int m, int shift)
     }
     static const bool log_hs = getenv("BR_WS_BALLOON_LOG") && *getenv("BR_WS_BALLOON_LOG") == '2';
     if (log_hs) fprintf(stderr, "[ws] balloon hs %d line %d\n", hs, line);
+    if (m > WS_MARGIN_16_9) {   /* a column can show on two laps at once: by pixels, in the plane hook */
+        s_balloon.on = 1;
+        s_balloon.line = line;
+        s_balloon.hs = hs - shift;
+        s_balloon.pw = pw;
+        return;
+    }
     int blanked = 0;
     for (int c = 0; c < p.wcells; c++) {
         /* the column's screen x on the lap the scroll word names (k = 0) and on the laps either side */
@@ -2773,6 +3124,8 @@ extern "C" void ws_frame_setup(void)
             gvdp_set_ws_canvas(0);
             gvdp_set_ws_extra(0);
             ws_vcol_clear_all();
+            gvdp_wide_set_plane_hook(nullptr);
+            gvdp_wide_set_signed_x(0);
             s_renderer_wide = 0;
         }
         int gp = g_ws_view.gameplay;
@@ -2805,6 +3158,8 @@ extern "C" void ws_frame_setup(void)
     g_ws_view.centre_x0 = m ? m - shift : WS_MARGIN;
     g_enh_centre_x0 = g_ws_view.centre_x0;
     if (m) stream_margins(s_planes, l);
+    far_map(s_planes, l, m, shift);
+    gvdp_wide_set_plane_hook(m > WS_MARGIN_16_9 ? plane_hook : nullptr);
     balloon_unwrap(s_planes, m, shift);
     shift_vram(m, shift, s_planes);
     bars_keep(m);   /* the HUD's pixels over this frame's bars (the drawn x: after shift_vram) */
@@ -2812,7 +3167,7 @@ extern "C" void ws_frame_setup(void)
 
 
 /* R12, per line after the H-int (the raster rewrites VSRAM between lines): with 2-cell column
-   V-scroll the margin columns -3..-1 and 20..22 take the game's columns widened. Every column
+   V-scroll the margin columns (16:9: -3..-1 and 20..22) take the game's columns widened. Every column
    scene's columns are a line across the screen: the lift's bands ($2100: its edges equal, so the
    margins carry the edge value on), the spotted room's shear ($3300, 16x the wobble a column), the
    cat head's sway ($3101: a ramp of 16x the slope a column; its bulge reaches columns 1-18 only)
@@ -2836,7 +3191,8 @@ static void ws_line_fill(int line)
     memcpy(s_vs_last, v->vsram, sizeof s_vs_last);
     s_vs_filled = 1;
     static const int plant = getenv("BR_WS_PLANT_VCOL") ? 1 : 0;   /* the control: one margin column left at the clamp */
-    for (int k = 1; k <= 3; k++) {
+    const int ncol = std::max(3, (g_ws_view.margin + 15) / 16);
+    for (int k = 1; k <= ncol; k++) {
         uint16_t val[2][2];
         for (int pl = 0; pl < 2; pl++) {
             int c0 = v->vsram[pl] & 0x7FF, c19 = v->vsram[38 + pl] & 0x7FF;
@@ -2850,7 +3206,7 @@ static void ws_line_fill(int line)
             val[1][pl] = (uint16_t)(hi & 0x7FF);
         }
         int cl = -k, cr = 19 + k;
-        if (!(plant && k == 3)) {
+        if (!(plant && k == ncol)) {
             ws_vcol_set(cl, val[0][0], val[0][1]);
             s_col_set[cl - GVDP_WS_VCOL_FIRST] = 1;
             s_col_val[cl - GVDP_WS_VCOL_FIRST][0] = val[0][0];
@@ -2892,11 +3248,17 @@ extern "C" void ws_frame_check(void)
                 Layer l = layer_now(s_planes);
                 if (-m + g_ws_view.shift + g_ws_view.bar_l >= 0 && m + g_ws_view.shift - g_ws_view.bar_r <= 0)
                     g_enh.ws.barred_frames++;   /* no margin pixel outside the bars: the checks below see none */
+                /* the checks cost what the drawing does: past 16:9 every 8th frame (BR_WS_CHECK_EVERY=n: every n'th) */
+                static const int every = getenv("BR_WS_CHECK_EVERY") ? std::max(1, atoi(getenv("BR_WS_CHECK_EVERY"))) : 8;
+                const bool look = m <= WS_MARGIN_16_9 || s_frame % (uint64_t)every == 0;
+                s_planes_streamed = l.valid;
+                if (look) {
                 check_plane(s_planes, l, 0, m, g_ws_view.shift, g_ws_view.bar_l, g_ws_view.bar_r);
                 check_plane(s_planes, l, 1, m, g_ws_view.shift, g_ws_view.bar_l, g_ws_view.bar_r);
                 check_whole(s_planes, m, g_ws_view.shift, g_ws_view.bar_l, g_ws_view.bar_r);
                 check_street(s_planes, m, g_ws_view.shift);
                 check_raster(l, m, g_ws_view.shift, g_ws_view.bar_l, g_ws_view.bar_r);
+                }
                 if ((g_ws_view.bar_l || g_ws_view.bar_r) && s_rx_r - s_rx_l >= 320 + 2 * m) g_enh.ws.bars_unneeded++;
             }
             check_sprites(m, hud_hidden);

@@ -95,11 +95,13 @@ const std::vector<Shown> &shown_table()
 {
     static const std::vector<Shown> t = {
         {"widescreen", "Picture", "Aspect ratio",
-         "A 16:9 view in the stages. 16:9: the game plays exactly as in 4:3, you see more of each side. 16:9 wide "
-         "gameplay: enemies and objects also wake across the wide view (this changes the game). Auto, the default: "
-         "16:9 on a display wider than 3:2 (16:10, 16:9, ultrawide), else 4:3. F10 steps through the three while "
-         "playing.",
-         {{"0", "4:3 (original)"}, {"16:9", "16:9"}, {"16:9-gameplay", "16:9, wide gameplay"}}, false},
+         "A wide view in the stages, 16:9 up to 48:9 (three 16:9 monitors as one). 16:9, 21:9, 32:9, 48:9: the game "
+         "plays exactly as in 4:3, you see more of each side. With wide gameplay: enemies and objects also wake "
+         "across the wide view (this changes the game). Auto, the default: your display's own shape with wide "
+         "gameplay when it is wider than 3:2, else 4:3. F10 steps through off, wide and wide gameplay while playing.",
+         {{"0", "4:3 (original)"}, {"16:9", "16:9"}, {"16:9-gameplay", "16:9, wide gameplay"},
+          {"21:9", "21:9"}, {"21:9-gameplay", "21:9, wide gameplay"}, {"32:9", "32:9"},
+          {"32:9-gameplay", "32:9, wide gameplay"}, {"48:9", "48:9"}, {"48:9-gameplay", "48:9, wide gameplay"}}, false},
         {"high_fps", "Picture", "Frame rate",
          "Frames in between the game's own 60 for a 120/144/165/240 Hz display: smoother motion, the same game. "
          "Auto, the default: the display's own rate when it is over 60 Hz, else 60. F9 turns it off and on while "
@@ -177,7 +179,7 @@ std::string value_label(int i, const std::string &v)
 {
     const char *key = options_name(i);
     if (v == "auto" && !strcmp(key, "widescreen"))   /* R36: what auto picked on this display */
-        return options_auto_wide() ? "Auto (16:9 gameplay here)" : "Auto (4:3 here)";   /* R42 */
+        return options_auto_wide() ? "Auto (" + options_aspect_name(options_auto_wide()) + " gameplay here)" : "Auto (4:3 here)";   /* R42 */
     if (v == "auto" && !strcmp(key, "high_fps"))
         return options_auto_hz() ? "Auto (" + std::to_string(options_auto_hz()) + " Hz here)" : "Auto (60 here)";
     if (const Shown *s = shown(key))
