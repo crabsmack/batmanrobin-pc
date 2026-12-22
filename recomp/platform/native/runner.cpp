@@ -46,6 +46,7 @@
  * --no-launcher, [launcher] show = 0, an input script or GENESIS_NO_LAUNCHER=1; --launcher always),
  * which hands back the ROM; else settings.ini's [rom] path, a dump beside the exe, or a file picker.
  *   BR_PAD_SELFTEST=1     the controllers' slots and bindings with virtual controllers (host_sdl.cpp)
+ *   BR_TOUCH_SELFTEST=1   the on-screen buttons: layout, fingers, shown or hidden (host_sdl.cpp, touch.cpp)
  *   BR_LAUNCHER_TEST=F    the launcher driven by a script, headless; BR_LAUNCHER_DRYRUN=1 prints its plan
  *   BR_PICK_ROM_TEST=P    the file picker's answer ("" = cancelled)
  *   BR_HTTP_SELFTEST=URL  one GET through the system's HTTPS with the achievements' User-Agent (achievements.cpp)
@@ -873,6 +874,7 @@ int main(int argc, char **argv)
         else { usage(); return 2; }
     }
     if (const char *t = getenv("BR_PAD_SELFTEST"); t && *t && strcmp(t, "0")) return host_pad_selftest();
+    if (const char *t = getenv("BR_TOUCH_SELFTEST"); t && *t && strcmp(t, "0")) return host_touch_selftest();
     if (const char *t = getenv("BR_REWIND_SELFTEST"); t && *t && strcmp(t, "0")) return rewind_selftest();   /* rewind.cpp */
 #ifdef __ANDROID__
     if (getenv("BR_HTTP_SELFTEST")) host_log_to_file((options_exe_dir() + "/batmanrobin.log").c_str());

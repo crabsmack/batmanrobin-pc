@@ -17,6 +17,8 @@ int         android_http(const std::string &url, const std::string &post, const 
 void        android_share_log(void);       /* the last logs and crash report, through the share sheet */
 void        android_share_text(const std::string &subject, const std::string &text);   /* the share sheet */
 void        android_low_latency_wifi(bool on);
+bool        android_has_touch(void);       /* a touchscreen */
+void        android_touch_edges(bool on);  /* the screen's sides are the game's: a thumb there isn't the Back gesture */
 void        android_relaunch(void);        /* the launcher again, in a new process; this one ends */
 void        android_leave(void);           /* the app closed (not after a relaunch); the process ends next */
 

@@ -104,6 +104,7 @@ function(native_runner TARGET)
         "${NATIVE_DIR}/host_sdl.cpp"
         "${NATIVE_DIR}/shader.cpp"
         "${NATIVE_DIR}/controls.cpp"
+        "${NATIVE_DIR}/touch.cpp"
         "${NATIVE_DIR}/launcher.cpp"
         # the launcher's UI: Dear ImGui (vendored, MIT) on SDL2's renderer
         "${NATIVE_IMGUI}/imgui.cpp"

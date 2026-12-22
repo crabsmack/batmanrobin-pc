@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
@@ -24,6 +26,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -225,6 +229,23 @@ public class GameActivity extends SDLActivity {
             } catch (Exception e) {
                 Log.w(TAG, "wifi lock", e);
             }
+        });
+    }
+
+    public boolean hasTouch() {
+        return getPackageManager().hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN);
+    }
+
+    /** On-screen buttons: a thumb on the D-pad that slides in from the screen's side isn't the Back gesture. The
+     *  upper part of the sides stays Android's. */
+    public void touchEdges(boolean on) {
+        if (Build.VERSION.SDK_INT < 29) return;
+        runOnUiThread(() -> {
+            if (mSurface == null) return;
+            int w = mSurface.getWidth(), h = mSurface.getHeight();
+            int side = (int) (48 * getResources().getDisplayMetrics().density);
+            mSurface.setSystemGestureExclusionRects(!on ? Collections.emptyList()
+                    : Arrays.asList(new Rect(0, h * 2 / 5, side, h), new Rect(w - side, h * 2 / 5, w, h)));
         });
     }
 

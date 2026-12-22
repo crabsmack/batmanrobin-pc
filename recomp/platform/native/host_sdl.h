@@ -40,5 +40,6 @@ void host_message_error(const char *text);
 bool host_pick_rom(char *path, size_t cap);   /* a file picker for the ROM; false: cancelled, none, or headless */
 bool host_pick_shader(char *path, size_t cap);   /* ... for a shader preset (.slangp; R34, the launcher) */
 int  host_pad_selftest(void);          /* BR_PAD_SELFTEST: the controllers' slots with virtual ones; 0 = pass */
+int  host_touch_selftest(void);        /* BR_TOUCH_SELFTEST: the on-screen buttons (touch.cpp); 0 = pass */
 
 #endif /* NATIVE_HOST_SDL_H */

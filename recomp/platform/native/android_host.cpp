@@ -14,6 +14,8 @@ int  android_http(const std::string &, const std::string &, const std::string &,
 void android_share_log(void) {}
 void android_share_text(const std::string &, const std::string &) {}
 void android_low_latency_wifi(bool) {}
+bool android_has_touch(void) { return false; }
+void android_touch_edges(bool) {}
 void android_relaunch(void) {}
 void android_leave(void) {}
 #else
@@ -193,6 +195,20 @@ void android_low_latency_wifi(bool on)
     Call c;
     jmethodID m = c.method("lowLatencyWifi", "(Z)V");
     if (m) { c.env->CallVoidMethod(c.act, m, (jboolean)on); c.failed("lowLatencyWifi"); }
+}
+
+bool android_has_touch(void)
+{
+    Call c;
+    jmethodID m = c.method("hasTouch", "()Z");
+    return m && c.env->CallBooleanMethod(c.act, m);
+}
+
+void android_touch_edges(bool on)
+{
+    Call c;
+    jmethodID m = c.method("touchEdges", "(Z)V");
+    if (m) { c.env->CallVoidMethod(c.act, m, (jboolean)on); c.failed("touchEdges"); }
 }
 
 static bool s_relaunched;

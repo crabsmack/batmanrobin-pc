@@ -4992,6 +4992,8 @@ program for `adb shell`). `android_host.cpp` is the bridge to `GameActivity.java
 
 - **The same game**: `tools/android_replay.py` plays recorded inputs on a phone and here and compares every sync row,
   the picture's hash and the sound's. 23 runs (about 376,000 frames) equal on a phone; later the whole TAS (130,771 frames) too.
+  A run that ends early says `"ok": false` with rc 3 on both sides (street, fuzz-01800-s1: the runner's own limit when
+  the game stops advancing): it is a difference only if game, picture or sound isn't "equal".
 - **Coming back from another app ran slow** for two reasons. The surface Android makes on return starts at swap
   interval 1, and at a 60 Hz panel rate 120 pictures/s then blocked (`SDL_GL_SetSwapInterval(0)` on return); and the
   sound bridge's search for a loop to cover a gap took 19 ms on the phone (engine 67f3b11: 0.36 ms).
@@ -5004,6 +5006,22 @@ program for `adb shell`). `android_host.cpp` is the bridge to `GameActivity.java
 - **"Launcher" in the menu is a new process** (`RestartActivity`, in a process of its own, waits for the old one to
   end): the runner's state is made once per process.
 - `dev.env` in the app's files folder: KEY=VALUE lines for the runner's environment (BR_HTTP_SELFTEST, ...).
+- **On-screen buttons** (`touch.cpp`, 2026-12-22; settings.ini `[touch]` show, size, opacity; not a game option, so
+  no replay key, digest or netplay seal knows of them). `auto` shows them while there is a touchscreen and player 1 has
+  no controller: a handheld's built-in controls are a controller to Android, so it has none; a controller connected or
+  lost in play switches at once; one given to player 2 on the Controls page leaves player 1 the screen. A game key on a
+  keyboard hides them until the next touch.
+  - **Not every "controller" is one**: Android calls a D-pad's keys a joystick, and SDL maps any with a confirm key, as
+    a TV remote's or a fingerprint sensor's. `is_pad` (controls.cpp) wants X, Y or a stick too. Shown with a virtual
+    `uinput-fpc` on the emulator: SDL offered it, `is_pad` refused it.
+  - **A thumb sliding in from the side is Android's Back**: `setSystemGestureExclusionRects` on the sides' lower 3/5
+    while they show (8 swipes, no Back; with a controller, so without the exclusion, Back at the 2nd).
+  - Sizes are millimetres where the display gives its DPI, so a tablet's are thumb-sized. On a 20:9 screen the small
+    buttons stand beside the 16:9 picture, off the HUD.
+  - `BR_TOUCH_SELFTEST=1` (any build, headless, 0.3 s): the layout on five screens at every size, fingers through
+    `host_input`, shown or hidden as controllers come and go. `BR_TOUCH=1`: a PC as if it had a touchscreen (the
+    launcher's page in a `BR_LAUNCHER_TEST` shot).
+  - Two fingers on the emulator: `sendevent` on its multi-touch device (`adb root`); `adb shell input` has only one.
 - **Release**: `tools/android_release.py VERSION` builds, scans the APK for the cartridge's bytes (with a planted
   control; SDL's 0-255 table is excused as in P5 R10) and checks the signature. An update installs only over an app
   signed with the same key.
