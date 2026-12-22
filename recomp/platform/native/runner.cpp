@@ -874,6 +874,9 @@ int main(int argc, char **argv)
     }
     if (const char *t = getenv("BR_PAD_SELFTEST"); t && *t && strcmp(t, "0")) return host_pad_selftest();
     if (const char *t = getenv("BR_REWIND_SELFTEST"); t && *t && strcmp(t, "0")) return rewind_selftest();   /* rewind.cpp */
+#ifdef __ANDROID__
+    if (getenv("BR_HTTP_SELFTEST")) host_log_to_file((options_exe_dir() + "/batmanrobin.log").c_str());
+#endif
     if (const char *t = getenv("BR_HTTP_SELFTEST"); t && *t) return achievements_http_selftest(t);   /* achievements.cpp */
     /* The front door (the kit's playbook/porting.md): a played run (no --benchmark) closes the console
        window a double-click opened, says what went wrong in a message box, and, with no ROM given, may
@@ -893,6 +896,9 @@ int main(int argc, char **argv)
         launcher = played && !rom && !script && !(play_script && *play_script) && !netplay_enabled() &&
                    !(no_launcher && *no_launcher && strcmp(no_launcher, "0")) &&
                    options_ini_get("launcher", "show", "1") != "0";
+#ifdef __ANDROID__
+    if (!launcher && played && !rom && find_rom(false).empty()) launcher = 1;   /* nothing to play yet: the launcher asks */
+#endif
     std::string found;
     if (launcher && played) {
         /* the launcher hands back the ROM and, for online play, the --netplay arguments a command line

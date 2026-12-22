@@ -22,7 +22,7 @@ grant any rights in the original game.
 | [m68k-recomp-core](https://github.com/mstan/m68k-recomp-core), [z80-recomp-core](https://github.com/mstan/z80-recomp-core) | Recompiler cores (the recompilation; the native port has no 68000 left) | their own license files, in the submodules |
 | [ymfm](https://github.com/aaronsgiles/ymfm) (Aaron Giles) | YM2612 FM synthesis | BSD-3-Clause |
 | [superzazu/z80](https://github.com/superzazu/z80) | Z80 sound CPU | MIT |
-| [SDL2](https://libsdl.org) | Window, input, audio | zlib |
+| [SDL2](https://libsdl.org) | Window, input, audio; on Android also its Java side, v2.32.10 unmodified, fetched by `tools/android_build.py` | zlib |
 | [minicoro](https://github.com/edubart/minicoro) | The game fiber's context switch | Unlicense or MIT-0 (LuaCoco parts: MIT) |
 | [clowncommon](https://github.com/Clownacy/clowncommon), [tomlc99](https://github.com/cktan/tomlc99) | Engine helpers, TOML parsing | ISC, MIT |
 | [Dear ImGui](https://github.com/ocornut/imgui) (Omar Cornut), `recomp/platform/native/external/imgui/` | The launcher's window | MIT |

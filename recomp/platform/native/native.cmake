@@ -77,7 +77,18 @@ endif()
 
 function(native_runner TARGET)
     cmake_parse_arguments(NR "" "" "SOURCES;DEFS" ${ARGN})
-    add_executable(${TARGET} ${NR_SOURCES}
+    if(BR_ANDROID_APP)
+        add_library(${TARGET} SHARED "${NATIVE_DIR}/android_main.cpp" "${NATIVE_DIR}/android_host.cpp")
+        # SDLActivity loads libmain.so and calls SDL_main (android_main.cpp), which calls the runner's main
+        set_target_properties(${TARGET} PROPERTIES OUTPUT_NAME main)
+        set_source_files_properties("${NATIVE_DIR}/runner.cpp" PROPERTIES COMPILE_DEFINITIONS "main=br_main")
+        set_source_files_properties("${NATIVE_DIR}/android_host.cpp" PROPERTIES COMPILE_DEFINITIONS "BR_ANDROID_APP")
+    elseif(ANDROID)   # the command-line replayer: android_host.cpp's stand-ins, no activity there
+        add_executable(${TARGET} "${NATIVE_DIR}/android_host.cpp")
+    else()
+        add_executable(${TARGET})
+    endif()
+    target_sources(${TARGET} PRIVATE ${NR_SOURCES}
         "${NATIVE_DIR}/machine.cpp"
         "${NATIVE_DIR}/sound2.cpp"
         "${NATIVE_DIR}/runner.cpp"
@@ -133,6 +144,10 @@ function(native_runner TARGET)
                                "${NATIVE_FONTS_DIR}")
     target_link_libraries(${TARGET} PRIVATE SDL2::SDL2main SDL2::SDL2 recomp_net retcomm_rbengine br_rcheevos)
     target_include_directories(${TARGET} PRIVATE "${BR_RC}/src" "${NATIVE_DIR}/external/stb")   # rhash/md5.h, stb_image.h (achievements.cpp)
+    if(ANDROID)
+        target_compile_definitions(${TARGET} PRIVATE SDL_MAIN_HANDLED)   # no SDL renaming of main
+        target_link_libraries(${TARGET} PRIVATE log android)
+    endif()
     if(WIN32)
         target_link_libraries(${TARGET} PRIVATE comdlg32 winhttp)   # host_sdl.cpp's ROM picker; http.cpp
     else()

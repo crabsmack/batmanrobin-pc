@@ -25,6 +25,8 @@ int  rewind_audio(void);    /* the frame just run: forward, or a rewind step's (
 /* the keys (host_sdl.cpp): taken at the next frame's end */
 void rewind_key_save(void);
 void rewind_key_load(void);
+int  rewind_slot(bool *used);     /* the slot chosen now, 1-based, and whether it holds a save (the Android menu) */
+void rewind_slot_next(void);      /* the next one, at once */
 void rewind_key_slot(void);
 void rewind_key_held(bool held);
 

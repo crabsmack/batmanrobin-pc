@@ -1,8 +1,8 @@
-# The Adventures of Batman and Robin (Genesis), on PC
+# The Adventures of Batman and Robin (Genesis), on PC and Android
 
 A complete decompilation of *The Adventures of Batman and Robin* for the Sega Genesis / Mega
-Drive, and a native PC port built from it, with optional widescreen, high frame rate, no sprite
-flicker and cleaner music. It was built mostly by AI agents (Claude Code), each step checked
+Drive, and a native port for Windows, Linux and Android built from it, with optional widescreen,
+high frame rate, no sprite flicker and cleaner music. It was built mostly by AI agents (Claude Code), each step checked
 against the original game.
 
 | | |
@@ -63,6 +63,16 @@ On Linux, leave out `-G ... -A x64` and `--config Release`, add `-DCMAKE_BUILD_T
 and run `recomp/build/batmanrobin_native`. The port reads the game's graphics, sound and levels
 from your dump each time it starts.
 
+**Android** (8.0 or newer, 64-bit ARM): the Android SDK with NDK 28.2.13676358 and CMake 3.22.1, a JDK
+17 or newer, Gradle, Python 3.12+, and `ANDROID_HOME` naming the SDK. After the two `git submodule` lines above:
+
+```
+python tools/android_build.py --app
+```
+
+It fetches SDL2's source once from its GitHub release (checked by SHA-256) and writes
+`android/app/build/outputs/apk/debug/app-debug.apk`.
+
 **Starting without a command line:** run the program on its own and it finds your dump (the one
 chosen last, or a dump beside the program; it asks with a file dialog otherwise) and opens a
 launcher: the ROM, every option and the controls, then PLAY. Any common dump format works (.md,
@@ -82,6 +92,15 @@ frame at a time, as it was, up to a minute, with its sound played backwards. The
 while the game runs and are gone when it quits (nothing is written to disk). `settings.ini`
 `[rewind]`: `seconds = 60` (0-3600; 0 turns rewind off, the quick saves still work), `sound =
 reversed` or `silent`.
+
+**On Android:** made for a controller, built in (handhelds) or connected; there are no on-screen game
+buttons. The launcher and the menu also work by touch. Choose your dump once with the system's file picker
+(zipped is fine): the app checks it and keeps a copy in its own folder. **Back or Select** opens a menu
+with quick saves, the aspect ratio, the frame rate, scaling, the launcher and Quit (without a controller,
+touch the picture). Leaving the app pauses the game; an online game goes on without you. In the launcher, L and
+R turn the pages and Start plays; **Share the log...** on the Play page sends the last game's log to an app you
+choose. Shader presets and the shared-folder connection are not in the Android version. Uninstalling the app
+removes its settings and its copy of the dump.
 
 **Achievements:** the game's [RetroAchievements](https://retroachievements.org/game/168) set, the one
 made for the Mega Drive cartridge, unlocks as you play, in **casual mode** (RetroAchievements'

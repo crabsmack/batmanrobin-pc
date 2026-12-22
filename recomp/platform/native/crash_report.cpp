@@ -255,6 +255,8 @@ static void record_at_exit(void)
     else fprintf(stderr, "[native] %llu frames of inputs in %s\n", (unsigned long long)s_frames, s_record.c_str());
 }
 
+void crash_log_save(void) { record_at_exit(); }
+
 void crash_log_record(const char *path)
 {
     if (s_record.empty()) atexit(record_at_exit);

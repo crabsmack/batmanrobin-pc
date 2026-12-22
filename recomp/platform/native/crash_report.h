@@ -26,6 +26,7 @@ void crash_log_finish(void);                    /* BR_INPUT_LOG at a benchmark r
    command that replays it (--benchmark ... --input-script F); the capture path's input (NOTES "The
    capture path"; kit playbook/release-video.md: footage is recorded inputs, not screen captures) */
 void crash_log_record(const char *path);
+void crash_log_save(void);   /* the recording so far, written now (Android: an app in the background may never exit) */
 /* settings.ini [record] inputs = 1 (playtests, the user 2026-11-30): every played session's inputs to
    recordings/<time>.input beside the program when it ends (--record-inputs F names one itself) */
 void crash_log_record_session(void);
