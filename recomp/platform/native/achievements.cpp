@@ -58,6 +58,9 @@
 
 #include "achievements_game.h"
 #include "host_sdl.h"
+#ifdef __ANDROID__
+#include "android_host.h"
+#endif
 #include "http.h"
 #include "options.h"
 
@@ -487,6 +490,9 @@ std::string os_for_agent(void)
     }
     if (nt && GetProcAddress(nt, "wine_get_version")) s += "; Wine";   /* Proton, a Steam Deck */
     return s;
+#elif defined(__ANDROID__)
+    std::string s = android_os_name();   /* "Android 16; the device": the system only */
+    return s.substr(0, s.find(';'));
 #else
     std::string s;
     if (FILE *f = fopen("/etc/os-release", "r")) {
@@ -533,6 +539,10 @@ void read_fake(void)
 std::string program_version(void)
 {
     static std::string v = [] {
+#ifdef __ANDROID__
+        std::string a = android_version();   /* the app's own (build.gradle) */
+        return a.find("dev") != std::string::npos ? std::string() : a;
+#endif
         FILE *f = fopen((options_exe_dir() + "/build.txt").c_str(), "r");
         if (!f) return std::string();
         char line[256] = "";

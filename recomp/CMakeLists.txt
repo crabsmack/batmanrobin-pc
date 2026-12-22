@@ -44,12 +44,36 @@ if(GEN_ENABLE_TRACE)
     add_compile_definitions(GEN_ENABLE_TRACE=1)
 endif()
 
+if(ANDROID)
+    # The NDK has no SDL2: it is built here from its release source (tools/android_build.py fetches it by
+    # its hash). BR_ANDROID_APP: the app's libmain.so on a shared SDL2; else a command-line program for
+    # `adb shell` (the replay comparison), SDL2 linked in
+    option(BR_ANDROID_APP "libmain.so for the app instead of a command-line program" OFF)
+    set(BR_SDL2_SOURCE "" CACHE PATH "SDL2's source tree")
+    set(SDL_SHARED ${BR_ANDROID_APP} CACHE BOOL "" FORCE)
+    if(BR_ANDROID_APP)
+        set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+    else()
+        set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    endif()
+    set(SDL_TEST OFF CACHE BOOL "" FORCE)
+    add_subdirectory("${BR_SDL2_SOURCE}" "${CMAKE_BINARY_DIR}/SDL2" EXCLUDE_FROM_ALL)
+    if(NOT TARGET SDL2::SDL2)
+        add_library(SDL2::SDL2 ALIAS SDL2-static)
+    endif()
+    # the engine includes <SDL2/SDL.h>, the desktop packages' layout
+    file(COPY "${BR_SDL2_SOURCE}/include/" DESTINATION "${CMAKE_BINARY_DIR}/sdl2inc/SDL2")
+    include_directories("${CMAKE_BINARY_DIR}/sdl2inc")
+    # the recompiler is a host tool and the native port has none of its output: only the engine's lists
+    include("${RECOMP_ROOT}/cmake/GenesisRecompRunner.cmake")
+else()
 if(WIN32)
     list(APPEND CMAKE_PREFIX_PATH "${RUNNER_ROOT}/external/SDL2/SDL2-2.28.5/cmake")
 endif()
 find_package(SDL2 REQUIRED)
 
 include("${RECOMP_ROOT}/cmake/GenesisRecompGenerated.cmake")
+endif()
 genesisrecomp_runner_sources(GAME_RUNNER_SOURCES TRACE ${GEN_ENABLE_TRACE})
 
 set(GAME_INCLUDE_DIRS
@@ -122,6 +146,7 @@ function(game_code LIB PREFIX)
     endif()
 endfunction()
 
+if(NOT ANDROID)   # the runners with generated code are development tools: the phone gets the native port only
 game_code(batmanrobin_timed_code batmanrobin)
 game_runner(batmanrobin_recomp 4382 SOURCES $<TARGET_OBJECTS:batmanrobin_timed_code>)
 
@@ -129,6 +154,7 @@ game_runner(batmanrobin_recomp 4382 SOURCES $<TARGET_OBJECTS:batmanrobin_timed_c
 # generated code (stepped-gen: the reference every hand-C build is compared with at sync points).
 game_code(batmanrobin_untimed_code batmanrobing ARGS --untimed --prefix batmanrobing)
 game_runner(batmanrobin_stepped_gen 4385 DEFS DK_STEPPED=1 SOURCES $<TARGET_OBJECTS:batmanrobin_untimed_code>)
+endif()
 
 # The hand-C runners: game/c/<ADDR>.c through the bridge `dkit genesis recomp bridge` writes into
 # the build dir (`dkit genesis recomp build` runs it first): stepped = stepped-gen's machine with
@@ -168,7 +194,7 @@ function(game_handc LIB BRIDGE)
 endfunction()
 
 set(BRIDGE_STEPPED "${CMAKE_BINARY_DIR}/bridge-stepped")
-if(EXISTS "${BRIDGE_STEPPED}/handc.cmake")
+if(EXISTS "${BRIDGE_STEPPED}/handc.cmake" AND NOT ANDROID)
     game_code(batmanrobin_stepped_code batmanrobins ARGS --untimed --prefix batmanrobins --skip "${BRIDGE_STEPPED}/skip.txt"
               DEPENDS "${BRIDGE_STEPPED}/skip.txt")
     game_handc(batmanrobin_handc_stepped "${BRIDGE_STEPPED}")
@@ -177,7 +203,7 @@ if(EXISTS "${BRIDGE_STEPPED}/handc.cmake")
 endif()
 
 set(BRIDGE_VERIFY "${CMAKE_BINARY_DIR}/bridge-verify")
-if(EXISTS "${BRIDGE_VERIFY}/handc.cmake")
+if(EXISTS "${BRIDGE_VERIFY}/handc.cmake" AND NOT ANDROID)
     game_handc(batmanrobin_handc_verify "${BRIDGE_VERIFY}" "${CMAKE_SOURCE_DIR}/game/runtime/verify.cpp")
     game_runner(batmanrobin_verify 4384 DEFS DK_VERIFY=1 DK_HANDC=1
                 SOURCES $<TARGET_OBJECTS:batmanrobin_timed_code> $<TARGET_OBJECTS:batmanrobin_handc_verify>)
@@ -195,6 +221,9 @@ endif()
 # reads its game objects (the native handc library's) and its link map (P3-P6).
 include("${CMAKE_SOURCE_DIR}/platform/native/native.cmake")
 set(BRIDGE_NATIVE "${CMAKE_BINARY_DIR}/bridge-native")
+if(BR_BRIDGE_NATIVE)   # the Android build's: the desktop build directory's bridge
+    set(BRIDGE_NATIVE "${BR_BRIDGE_NATIVE}")
+endif()
 if(NOT EXISTS "${BRIDGE_NATIVE}/handc.cmake" AND EXISTS "${CMAKE_SOURCE_DIR}/bridge-native/handc.cmake")
     # the public export's bridge (dkit export, kit playbook/publishing.md): its build has no kit to
     # write one into the build tree; the working repo has none, so it always builds its own

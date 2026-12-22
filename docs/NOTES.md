@@ -4236,8 +4236,12 @@ by time (the stream's packets are not evenly spaced). Since then playtests recor
   so the 4:3 picture sits up to 40 px right of centre; on the TAS 10-27 s at the gem expo's end, the
   warehouse's crane approach and fight, the parade's end). Mock-ups of it against a centred view with a
   bar past the map's end: `BR_WS_MAP_END_BARS=1` (the patch in the session's artifacts, not on main),
-  tas_sections `run --whole 1-gem-expo 1-warehouse 1-parade --capture` both ways; the choice is the
-  user's (2026-12-21). "very few sprite bug with batman's head when there's a lot of flashes": not
+  tas_sections `run --whole 1-gem-expo 1-warehouse 1-parade --capture` both ways. Over the whole TAS
+  (a stderr probe in `ws_frame_setup`, drawn frames only) the clamp holds in five sections: gem expo
+  ~10 s, warehouse ~39 s, parade ~27 s, the stage-2 flight's cloud bank ($2300) ~304 s, mushrooms ~69 s,
+  all at 36-40 px; elsewhere only sub-second settles at section starts. In the flight the clouds repeat,
+  so the clamped view shows no edge at all, where the bar would stand for five minutes. The user kept
+  R16 as it is (2026-12-21: "I prefer our current approach across the board"). "very few sprite bug with batman's head when there's a lot of flashes": not
   placed; every sprite counter in the log was 0 (sat_cache_mismatch, line_drops, host_sprites_misplaced,
   sprites_lost).
 
@@ -5015,3 +5019,29 @@ rcheevos/12.5`.
   the launcher, a played session's notices on a live display. Never let a TAS or a harness run award a
   real account: the checks use the test server only. Badge pictures (text only), leaderboards
   (hardcore's), rich presence (sent as rc_client does).
+
+## Android (android-port, 2026-12-21)
+
+The native port as an app: `android/` (Gradle, SDL 2.32.10's SDLActivity) around the same `recomp/platform/native`,
+built by `tools/android_build.py` (arm64-v8a; `--abis x86_64` for the emulator; without `--app` a command-line
+program for `adb shell`). `android_host.cpp` is the bridge to `GameActivity.java`.
+
+- **The same game**: `tools/android_replay.py` plays recorded inputs on a phone and here and compares every sync row,
+  the picture's hash and the sound's. 23 runs (about 376,000 frames) equal on a phone; later the whole TAS (130,771 frames) too.
+- **Coming back from another app ran slow** for two reasons. The surface Android makes on return starts at swap
+  interval 1, and at a 60 Hz panel rate 120 pictures/s then blocked (`SDL_GL_SetSwapInterval(0)` on return); and the
+  sound bridge's search for a loop to cover a gap took 19 ms on the phone (engine 67f3b11: 0.36 ms).
+- **120 Hz has to be asked for**: `ANativeWindow_setFrameRate`, found with `dlopen("libandroid.so")`
+  (`RTLD_DEFAULT` doesn't see it), again after each new surface.
+- **Android's pause comes about 1.3 s after the focus is lost**: the game fades the sound and waits at the focus loss.
+  Online it can't wait, so it plays on.
+- **Back**: apps that target Android 16 are finished by Back unless the manifest says
+  `enableOnBackInvokedCallback="false"`.
+- **"Launcher" in the menu is a new process** (`RestartActivity`, in a process of its own, waits for the old one to
+  end): the runner's state is made once per process.
+- `dev.env` in the app's files folder: KEY=VALUE lines for the runner's environment (BR_HTTP_SELFTEST, ...).
+- **Release**: `tools/android_release.py VERSION` builds, scans the APK for the cartridge's bytes (with a planted
+  control; SDL's 0-255 table is excused as in P5 R10) and checks the signature. An update installs only over an app
+  signed with the same key.
+- **Emulator**: `adb shell uinput` with a JSON script makes a virtual Xbox controller (it needs `adb root`). Online
+  against the PC build: `10.0.2.2:7000` from the emulator reaches a seat bound to 127.0.0.1:7000 here.

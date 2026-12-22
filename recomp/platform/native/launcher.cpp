@@ -34,6 +34,7 @@
  * players.
  */
 #include <SDL.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,6 +50,10 @@
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_sdlrenderer2.h"
 
+#ifdef __ANDROID__
+#include "imgui_internal.h"   /* a finger's drag scrolls the page under it */
+#include "android_host.h"
+#endif
 #include "achievements.h"
 #include "controls.h"
 #include "host_sdl.h"
@@ -85,6 +90,14 @@ struct Shown {
     std::vector<ValLabel> vals;   /* labels for listed values; a value without one shows as itself */
     bool checkbox;                /* a 0/1 option */
 };
+
+#ifdef __ANDROID__
+#define THIS_DEVICE "this device"
+const bool ANDROID_UI = true;    /* no keyboard's F keys, no files to browse to; a finger or a controller */
+#else
+#define THIS_DEVICE "this PC"
+const bool ANDROID_UI = false;
+#endif
 
 float g_s = 1;   /* the display's scale (DPI / 96 on Windows; BR_LAUNCHER_SCALE overrides): every size below */
 float px(float v) { return v * g_s; }
@@ -195,6 +208,19 @@ std::string value_label(int i, const std::string &v)
     return v;
 }
 
+/* an option's help; Android has no F keys: the sentence naming one goes (the in-game menu has those options) */
+std::string help_text(const Shown *sh)
+{
+    std::string t = sh->help;
+    if (!ANDROID_UI) return t;
+    for (const char *k : {" F4 ", " F8 ", " F9 ", " F10 "})
+        for (size_t p; (p = t.find(k)) != std::string::npos;) {
+            size_t e = t.find('.', p);
+            t.erase(p, e == std::string::npos ? std::string::npos : e + 1 - p);
+        }
+    return t;
+}
+
 bool differs_from_cart(int i) { return options_get(i) != options_cartridge(i); }
 
 /* ---- state ------------------------------------------------------------------------------------- */
@@ -227,6 +253,8 @@ struct State {
     std::vector<LocalAddr> addrs;   /* this PC's IPv4 addresses, with what they are */
     char rom[4096] = "";
     std::string rom_why;        /* "" = the ROM checks out */
+    bool pick_rom = false;      /* Android: the file picker next, between two frames */
+    bool nav_started = false;   /* Android: the first item to press has the controller's focus */
     bool show = true;
     std::string focus;          /* the option whose help the panel shows */
     std::string error;          /* why the last press did nothing */
@@ -248,7 +276,11 @@ struct State {
 
 void check_rom(State &S)
 {
-    if (!S.rom[0]) { S.rom_why = "Choose your ROM of the game (the USA cartridge): Browse..."; return; }
+    if (!S.rom[0]) {
+        S.rom_why = ANDROID_UI ? "Choose your ROM of the game (the USA cartridge). A zipped one is fine. It is copied into the app."
+                               : "Choose your ROM of the game (the USA cartridge): Browse...";
+        return;
+    }
     std::string why = rom_check_path(S.rom);
     if (why.empty()) S.rom_why.clear();
     else if (why.compare(0, 6, "cannot") == 0) S.rom_why = "That file can't be opened.";
@@ -412,7 +444,7 @@ std::vector<int> display_order()
     std::vector<int> o;
     for (const Shown &s : shown_table())
         for (int i = 0; i < options_count(); i++)
-            if (!strcmp(options_name(i), s.key)) o.push_back(i);
+            if (!strcmp(options_name(i), s.key) && !(ANDROID_UI && !strcmp(s.key, "shader_preset"))) o.push_back(i);   /* no librashader there yet */
     for (int i = 0; i < options_count(); i++)
         if (!shown(options_name(i))) o.push_back(i);
     return o;
@@ -450,10 +482,11 @@ void options_page(State &S, float h)
         const Shown *sh = shown(options_name(f));
         ImGui::TextColored(C_ACCENT, "%s", sh ? sh->label : options_name(f));
         ImGui::PushTextWrapPos(0);
-        ImGui::TextUnformatted(sh ? sh->help : options_what(f));
+        ImGui::TextUnformatted(sh ? help_text(sh).c_str() : options_what(f));
         ImGui::PopTextWrapPos();
     } else {
-        ImGui::TextColored(C_DIM, "Point at an option (or move to it with the arrow keys or a controller) to see what it does.");
+        ImGui::TextColored(C_DIM, ANDROID_UI ? "Move to an option, or touch it, to see what it does."
+                                             : "Point at an option (or move to it with the arrow keys or a controller) to see what it does.");
     }
     ImGui::EndChild();
 }
@@ -461,6 +494,10 @@ void options_page(State &S, float h)
 void play_page(State &S)
 {
     ImGui::SeparatorText("Your game");
+#ifdef __ANDROID__
+    if (!S.rom_why.empty() && !S.nav_started) ImGui::SetKeyboardFocusHere();
+    if (ImGui::Button(S.rom_why.empty() ? "Choose another ROM..." : "Choose your ROM...", ImVec2(px(300), 0))) S.pick_rom = true;
+#else
     ImGui::SetNextItemWidth(-px(150));
     if (ImGui::InputText("##rom", S.rom, sizeof S.rom)) check_rom(S);
     ImGui::SameLine();
@@ -468,6 +505,7 @@ void play_page(State &S)
         char path[4096];
         if (host_pick_rom(path, sizeof path)) { snprintf(S.rom, sizeof S.rom, "%s", path); check_rom(S); }
     }
+#endif
     if (S.rom_why.empty()) ImGui::TextColored(C_OK, "Verified: The Adventures of Batman and Robin, USA cartridge");
     else {
         ImGui::PushStyleColor(ImGuiCol_Text, C_BAD);
@@ -503,33 +541,40 @@ void play_page(State &S)
         /* player 1's, as set on the Controls page */
         static const int move[] = {CB_UP, CB_DOWN, CB_LEFT, CB_RIGHT}, abc[] = {CB_A, CB_B, CB_C}, st[] = {CB_START};
         struct Row { const char *name; const int *b; int n; } rows[] = {{"Move", move, 4}, {"A  B  C", abc, 3}, {"Start", st, 1}};
+        const int COL = ANDROID_UI ? 1 : 2;   /* the controller's column: a phone or handheld has no keys */
         std::string pad_head = "Controller (player 1: " + controls_device_label(0) + ")";
         if (g_controls[0].device == "none") pad_head = "Controller (player 1: none)";
         ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(1);
-        ImGui::TextColored(C_DIM, "Keyboard (player 1)");
-        ImGui::TableSetColumnIndex(2);
+        if (!ANDROID_UI) {
+            ImGui::TableSetColumnIndex(1);
+            ImGui::TextColored(C_DIM, "Keyboard (player 1)");
+        }
+        ImGui::TableSetColumnIndex(COL);
         ImGui::TextColored(C_DIM, "%s", pad_head.c_str());
         for (const Row &r : rows) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
             ImGui::TextColored(C_DIM, "%s", r.name);
-            ImGui::TableSetColumnIndex(1);
-            ImGui::TextUnformatted(controls_summary(0, r.b, r.n, true).c_str());
-            ImGui::TableSetColumnIndex(2);
+            if (!ANDROID_UI) {
+                ImGui::TableSetColumnIndex(1);
+                ImGui::TextUnformatted(controls_summary(0, r.b, r.n, true).c_str());
+            }
+            ImGui::TableSetColumnIndex(COL);
             ImGui::TextUnformatted(controls_summary(0, r.b, r.n, false).c_str());
         }
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
         ImGui::TextColored(C_DIM, "While playing");
         ImGui::TableSetColumnIndex(1);
-        ImGui::TextUnformatted("F4 scaling, F8 shader, F9 frame rate, F10 16:9, F11 fullscreen, Esc quit");
+        ImGui::TextUnformatted(ANDROID_UI ? "Back or Select: the menu (quick saves, picture, this launcher, quit)"
+                                          : "F4 scaling, F8 shader, F9 frame rate, F10 16:9, F11 fullscreen, Esc quit");
         /* quick saves and rewind (rewind.cpp, R33): Rewind's inputs are player 1's (Controls page) */
         static const int rw[] = {CB_REWIND};
         std::string rk = controls_summary(0, rw, 1, true), rp = controls_summary(0, rw, 1, false), how;
         if (rk != "-") how = rk;
         if (rp != "-" && g_controls[0].device != "none") how += (how.empty() ? "" : " or ") + rp;
-        std::string line = "F5 quick save, F7 load, F6 slot" + (how.empty() ? std::string() : "; hold " + how + " to rewind");
+        std::string line = ANDROID_UI ? rp == "-" ? std::string() : "Hold " + rp + " to rewind"
+                                      : "F5 quick save, F7 load, F6 slot" + (how.empty() ? std::string() : "; hold " + how + " to rewind");
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(1);
         ImGui::TextUnformatted(line.c_str());
@@ -539,6 +584,11 @@ void play_page(State &S)
         ImGui::EndTable();
     }
     if (ImGui::Button("Change controls...")) S.want_tab = TAB_CONTROLS;
+#ifdef __ANDROID__
+    ImGui::SameLine();
+    if (ImGui::Button("Share the log...")) android_share_log();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("For reporting a problem: the last game's log, to an app you choose.");
+#endif
 }
 
 /* ---- the Controls page -------------------------------------------------------------------------- */
@@ -812,7 +862,7 @@ void connection_combo(State &S)
                            "Through routers (ICE, a shared folder)"};
     ImGui::BeginDisabled(S.room || S.join);
     if (ImGui::BeginCombo("##conn", names[S.connection])) {
-        for (int k = 0; k < 3; k++)
+        for (int k = 0; k < (ANDROID_UI ? CONN_ICE : 3); k++)   /* a shared folder: not on Android */
             if (ImGui::Selectable(names[k], S.connection == k)) S.connection = k;
         ImGui::EndCombo();
     }
@@ -897,6 +947,11 @@ void host_code_page(State &S)
     ImGui::SameLine();
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(4));
     if (ImGui::Button("Copy")) SDL_SetClipboardText(st.code.c_str());
+#ifdef __ANDROID__
+    ImGui::SameLine();
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(4));
+    if (ImGui::Button("Send...")) android_share_text("Batman & Robin join code", st.code);
+#endif
     ImGui::TextColored(C_DIM, "Send it to the other player. It holds your addresses: share it only with them.");
 #ifdef _WIN32
     ImGui::TextColored(C_DIM, "If Windows asks whether the game may use the network, allow it.");
@@ -915,7 +970,7 @@ void host_code_page(State &S)
         mark_line(true, "Test address %s (RNET_HOST_RELAY_ENDPOINT).", st.public_ep.c_str());
     else
         mark_line(false, "%s A player on your network, or on a VPN with you (such as Tailscale), can join. For others, "
-                         "forward UDP port %s on your router to this PC.",
+                         "forward UDP port %s on your router to " THIS_DEVICE ".",
                   S.router ? "Your router didn't open the port." : "You chose not to ask your router.", S.port);
     ImGui::SeparatorText("Players");
     ImGui::Text("Player 1");
@@ -995,7 +1050,7 @@ void online_page(State &S)
                 if (ImGui::Button("Copy")) SDL_SetClipboardText(full.c_str());
                 ImGui::PopID();
             }
-            ImGui::TextColored(C_DIM, "Over the internet without a VPN: forward UDP %s on your router to this PC, and give out your", S.port);
+            ImGui::TextColored(C_DIM, "Over the internet without a VPN: forward UDP %s on your router to " THIS_DEVICE ", and give out your", S.port);
             ImGui::TextColored(C_DIM, "public address (a \"what is my IP\" web page shows it).");
         } else {
             field_label("Shared folder");
@@ -1047,7 +1102,8 @@ void footer(State &S)
     ImGui::AlignTextToFramePadding();
     ImGui::Checkbox("Show this launcher when the game starts", &S.show);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Off: the game starts straight away with these settings. Start it with --launcher to see this again.");
+        ImGui::SetTooltip(ANDROID_UI ? "Off: the game starts straight away with these settings. Its menu (Back or Select) opens this again."
+                                     : "Off: the game starts straight away with these settings. Start it with --launcher to see this again.");
     bool code = S.tab == TAB_ONLINE && S.connection == CONN_CODE;
     const char *label = S.tab != TAB_ONLINE ? "PLAY" : S.mode == 0 ? (code ? "GET A CODE" : "HOST GAME") : "JOIN GAME";
     float bw = px(190);
@@ -1062,6 +1118,7 @@ void footer(State &S)
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hex(K_ACCENT_HI));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, hex(K_ACCENT_HI));
     ImGui::PushStyleColor(ImGuiCol_Text, C_ON_ACCENT);
+    if (ANDROID_UI && !off && !S.nav_started) ImGui::SetKeyboardFocusHere();
     if (ImGui::Button(label, ImVec2(bw, 0))) S.press = S.tab != TAB_ONLINE ? PRESS_PLAY : S.mode == 0 ? PRESS_HOST : PRESS_JOIN;
     ImGui::PopStyleColor(4);
     ImGui::EndDisabled();
@@ -1155,8 +1212,10 @@ void achievements_page(State &S)
 void frame(State &S)
 {
     ImGuiViewport *vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(vp->Pos);
-    ImGui::SetNextWindowSize(vp->Size);
+    ImVec2 size = vp->Size;
+    if (ANDROID_UI) size.x = std::min(size.x - px(24), px(1240));   /* a phone's screen is long: the middle, clear of its camera */
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + (vp->Size.x - size.x) / 2, vp->Pos.y));
+    ImGui::SetNextWindowSize(size);
     ImGui::Begin("launcher", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                  ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImGui::PushFont(g_title_font, 30);
@@ -1167,7 +1226,7 @@ void frame(State &S)
     /* the package's version (build.txt, `dkit genesis recomp package --version`); none in a dev build. Not
        CMake's PROJECT_VERSION: v1.0-v1.3 said "for PC 0.1.0" */
     const std::string ver = program_version();
-    ImGui::TextColored(C_DIM, "for PC%s%s", ver.empty() ? "" : "  v", ver.c_str());
+    ImGui::TextColored(C_DIM, ANDROID_UI ? "for Android%s%s" : "for PC%s%s", ver.empty() ? "" : "  v", ver.c_str());
     float body_h = ImGui::GetWindowHeight() - ImGui::GetCursorPosY() - px(110) - (footer_error(S) ? px(30) : 0);
     if (ImGui::BeginTabBar("tabs")) {
         static const char *const names[] = {"Play", "Options", "Controls", "Online", "Achievements"};
@@ -1192,6 +1251,7 @@ void frame(State &S)
         ImGui::EndTabBar();
     }
     footer(S);
+    S.nav_started = true;
     ImGui::End();
 }
 
@@ -1204,7 +1264,7 @@ void load(State &S, const std::string &rom)
     S.show = options_ini_get("launcher", "show", "1") != "0";
     S.mode = options_ini_get("netplay", "mode", "host") == "join";
     std::string c = options_ini_get("netplay", "connection", "code");
-    S.connection = c == "ice" ? CONN_ICE : c == "direct" ? CONN_DIRECT : CONN_CODE;
+    S.connection = c == "ice" && !ANDROID_UI ? CONN_ICE : c == "direct" ? CONN_DIRECT : CONN_CODE;
     S.router = options_ini_get("netplay", "router", "1") != "0";
     snprintf(S.port, sizeof S.port, "%s", options_ini_get("netplay", "port", "7000").c_str());
     snprintf(S.host, sizeof S.host, "%s", options_ini_get("netplay", "host", "").c_str());
@@ -1466,7 +1526,108 @@ void test_command(State &S, const std::string &line, std::string *shot)
     else fprintf(stderr, "[launcher] test: unknown command %s\n", line.c_str());
 }
 
+#ifdef __ANDROID__
+/* a controller's own ways round the launcher: L and R turn the pages, Start plays; Back is ImGui's Escape */
+void android_event(State &S, const SDL_Event &e)
+{
+    if (S.cap || S.nav_hold || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) return;
+    if (e.type != SDL_CONTROLLERBUTTONDOWN) return;
+    int b = e.cbutton.button;
+    if (b == SDL_CONTROLLER_BUTTON_LEFTSHOULDER || b == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)
+        S.want_tab = (S.tab + (b == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER ? 1 : 4)) % 5;
+    else if (b == SDL_CONTROLLER_BUTTON_START && S.tab != TAB_ONLINE && S.rom_why.empty())
+        S.press = PRESS_PLAY;
+}
+#endif
+
 }   // namespace
+
+/* ---- the UI's setup, shared with the Android in-game menu (host_sdl.cpp) -------------------------- */
+
+float launcher_ui_scale(int w, int h)
+{
+    float s = std::min(w / 980.0f, h / 600.0f);
+    return s < 0.6f ? 0.6f : s > 6 ? 6 : s;
+}
+
+void launcher_ui_begin(SDL_Window *win, SDL_Renderer *r, float scale)
+{
+    g_s = scale;
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO &io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.LogFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    ImFontConfig cfg;
+    cfg.FontDataOwnedByAtlas = false;
+    io.Fonts->AddFontFromMemoryTTF((void *)k_font_karla, (int)sizeof k_font_karla, 19, &cfg);
+    g_title_font = io.Fonts->AddFontFromMemoryTTF((void *)k_font_roboto, (int)sizeof k_font_roboto, 30, &cfg);
+    theme();
+    ImGui::GetStyle().ScaleAllSizes(g_s);
+    ImGui::GetStyle().FontScaleDpi = g_s;   /* fonts drawn at the display's size: sharp, not stretched */
+    ImGui_ImplSDL2_InitForSDLRenderer(win, r);
+    ImGui_ImplSDLRenderer2_Init(r);
+    ImGui_ImplSDL2_SetGamepadMode(ImGui_ImplSDL2_GamepadMode_AutoAll);   /* any controller moves round the launcher */
+}
+
+void launcher_ui_end(void)
+{
+    ImGui_ImplSDLRenderer2_Shutdown();
+    ImGui_ImplSDL2_Shutdown();
+    ImGui::DestroyContext();
+}
+
+#ifdef __ANDROID__
+/* SDL makes a finger the mouse, which ImGui presses buttons with; a drag, as everywhere on Android, scrolls
+   the page under the finger instead (and presses nothing), and nothing stays pointed at once it is lifted */
+static struct { bool down, drag, lifted; float x, y, dy; ImGuiWindow *win; } s_touch;
+
+void launcher_ui_event(const SDL_Event &e)
+{
+    ImGui_ImplSDL2_ProcessEvent(&e);
+    ImGuiIO &io = ImGui::GetIO();
+    ImVec2 d = io.DisplaySize;
+    if (e.type == SDL_RENDER_DEVICE_RESET || e.type == SDL_RENDER_TARGETS_RESET) {
+        ImGui_ImplSDLRenderer2_DestroyDeviceObjects();   /* the surface was lost while hidden: its textures again */
+    } else if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_AC_BACK) {
+        io.AddKeyEvent(ImGuiKey_Escape, true);
+        io.AddKeyEvent(ImGuiKey_Escape, false);
+    } else if (e.type == SDL_FINGERDOWN) {
+        s_touch = {true, false, false, e.tfinger.x * d.x, e.tfinger.y * d.y, 0, nullptr};
+    } else if (e.type == SDL_FINGERMOTION && s_touch.down) {
+        float x = e.tfinger.x * d.x, y = e.tfinger.y * d.y;
+        if (!s_touch.drag && fabsf(y - s_touch.y) > px(12) && fabsf(y - s_touch.y) > fabsf(x - s_touch.x)) {
+            s_touch.drag = true;
+            s_touch.y = y;
+        }
+        if (s_touch.drag) { s_touch.dy += y - s_touch.y; s_touch.y = y; }
+    } else if (e.type == SDL_FINGERUP) {
+        s_touch.down = false;
+        s_touch.lifted = true;
+    }
+}
+
+void launcher_ui_touch(void)   /* after NewFrame */
+{
+    ImGuiContext &g = *ImGui::GetCurrentContext();
+    if (s_touch.drag) {
+        if (!s_touch.win)
+            for (ImGuiWindow *w = g.HoveredWindow; w; w = w->ParentWindow)
+                if (w->ScrollMax.y > 0) { s_touch.win = w; break; }
+        ImGui::ClearActiveID();
+        if (s_touch.win) ImGui::SetScrollY(s_touch.win, s_touch.win->Scroll.y - s_touch.dy);
+        s_touch.dy = 0;
+        if (!s_touch.down) s_touch.drag = false;
+    }
+    if (s_touch.lifted && !g.IO.MouseDown[0]) {   /* the press itself has been seen */
+        s_touch.lifted = false;
+        ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    }
+}
+#else
+void launcher_ui_event(const SDL_Event &e) { ImGui_ImplSDL2_ProcessEvent(&e); }
+#endif
 
 bool launcher_run(const std::string &rom, LaunchPlan *plan)
 {
@@ -1514,6 +1675,14 @@ bool launcher_run(const std::string &rom, LaunchPlan *plan)
     if (g_s < 1) g_s = 1;
     if (g_s > 4) g_s = 4;
     fprintf(stderr, "[launcher] scale %.2f\n", (double)g_s);
+#ifdef __ANDROID__
+    /* one size for every screen: about 600 lines of the layout high (980 wide at least), so a 5-inch handheld
+       and a phone show the same page */
+    {
+        SDL_DisplayMode dm = {};
+        if (SDL_GetDesktopDisplayMode(0, &dm) == 0 && dm.w > 0 && dm.h > 0) g_s = launcher_ui_scale(dm.w, dm.h);
+    }
+#endif
     LABEL_W = px(300);
     FIELD_W = px(360);
     int w = (int)px(1100), h = (int)px(760);
@@ -1532,8 +1701,16 @@ bool launcher_run(const std::string &rom, LaunchPlan *plan)
             if (sscanf(t, "%d,%d,%d", &dm.w, &dm.h, &dm.refresh_rate) != 3) dm = SDL_DisplayMode{};
         options_detect_display(dm.w, dm.h, dm.refresh_rate, true);
     }
-    Uint32 wf = SDL_WINDOW_RESIZABLE | (script.empty() ? 0 : SDL_WINDOW_HIDDEN);
+    Uint32 wf = SDL_WINDOW_RESIZABLE | (script.empty() || ANDROID_UI ? 0 : SDL_WINDOW_HIDDEN) |
+                (ANDROID_UI ? SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_ALLOW_HIGHDPI : 0);
     SDL_Window *win = SDL_CreateWindow("The Adventures of Batman and Robin", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, wf);
+#ifdef __ANDROID__
+    for (int i = 0; !win && i < 200; i++) {   /* started behind the lock screen: no surface yet (host_open) */
+        SDL_PumpEvents();
+        SDL_Delay(50);
+        win = SDL_CreateWindow("The Adventures of Batman and Robin", 0, 0, w, h, wf);
+    }
+#endif
     SDL_Renderer *r = win ? SDL_CreateRenderer(win, -1, script.empty() ? SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC
                                                                     : SDL_RENDERER_SOFTWARE) : nullptr;
     if (win && !r) r = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
@@ -1548,22 +1725,8 @@ bool launcher_run(const std::string &rom, LaunchPlan *plan)
     }
     SDL_SetWindowMinimumSize(win, (int)px(900) < w ? (int)px(900) : w, (int)px(620) < h ? (int)px(620) : h);
 
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
+    launcher_ui_begin(win, r, g_s);
     ImGuiIO &io = ImGui::GetIO();
-    io.IniFilename = nullptr;
-    io.LogFilename = nullptr;
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
-    ImFontConfig cfg;
-    cfg.FontDataOwnedByAtlas = false;
-    io.Fonts->AddFontFromMemoryTTF((void *)k_font_karla, (int)sizeof k_font_karla, 19, &cfg);
-    g_title_font = io.Fonts->AddFontFromMemoryTTF((void *)k_font_roboto, (int)sizeof k_font_roboto, 30, &cfg);
-    theme();
-    ImGui::GetStyle().ScaleAllSizes(g_s);
-    ImGui::GetStyle().FontScaleDpi = g_s;   /* fonts drawn at the display's size: sharp, not stretched */
-    ImGui_ImplSDL2_InitForSDLRenderer(win, r);
-    ImGui_ImplSDLRenderer2_Init(r);
-    ImGui_ImplSDL2_SetGamepadMode(ImGui_ImplSDL2_GamepadMode_AutoAll);   /* any controller moves round the launcher */
     controls_devices_init();   /* the players' controllers, as the game will give them out */
 
     State S;
@@ -1577,7 +1740,10 @@ bool launcher_run(const std::string &rom, LaunchPlan *plan)
             controls_event(e);   /* controllers plugged in and out */
             if (e.type == SDL_QUIT || (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE)) S.press = PRESS_QUIT;
             if (capture_event(S, e)) continue;   /* a Controls box waiting for its key or button */
-            ImGui_ImplSDL2_ProcessEvent(&e);
+#ifdef __ANDROID__
+            android_event(S, e);
+#endif
+            launcher_ui_event(e);
         }
         if (S.cap && SDL_GetTicks() - S.cap_t0 > 10000) { S.cap = false; S.ctl_note = "Nothing pressed in 10 s: the box is as it was."; }
         /* no controller navigation while a box waits, nor after a controller input went into one until
@@ -1617,6 +1783,10 @@ bool launcher_run(const std::string &rom, LaunchPlan *plan)
         ImGui_ImplSDLRenderer2_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
+#ifdef __ANDROID__
+        launcher_ui_touch();
+        if (!S.nav_started) ImGui::SetNavCursorVisible(true);
+#endif
         frame(S);
         ImGui::Render();
         SDL_SetRenderDrawColor(r, (Uint8)(K_WIN >> 16), (Uint8)(K_WIN >> 8), (Uint8)K_WIN, 255);
@@ -1625,6 +1795,12 @@ bool launcher_run(const std::string &rom, LaunchPlan *plan)
         if (!shot.empty()) save_shot(r, shot.c_str());
         SDL_RenderPresent(r);
         if (go) break;
+        if (S.pick_rom) {   /* the system's picker over the launcher; its answer checked (host_pick_rom) */
+            S.pick_rom = false;
+            char path[4096];
+            if (host_pick_rom(path, sizeof path)) { snprintf(S.rom, sizeof S.rom, "%s", path); check_rom(S); options_remember_rom(S.rom); S.nav_started = false; }
+            else if (*path) S.rom_why = path;
+        }
         if (S.press == PRESS_QUIT) { rooms_close(S); done = true; }
         else if (S.press == PRESS_CANCEL) rooms_close(S);
         else if ((S.press == PRESS_HOST || S.press == PRESS_JOIN) && S.connection == CONN_CODE) {
@@ -1642,9 +1818,7 @@ bool launcher_run(const std::string &rom, LaunchPlan *plan)
     }
     if (!script.empty() && !S.error.empty()) fprintf(stderr, "[launcher] test: the error shown: %s\n", S.error.c_str());
     controls_devices_close();
-    ImGui_ImplSDLRenderer2_Shutdown();
-    ImGui_ImplSDL2_Shutdown();
-    ImGui::DestroyContext();
+    launcher_ui_end();
     SDL_DestroyRenderer(r);
     SDL_DestroyWindow(win);
     /* the game starts its SDL afresh, in this thread's own DPI mode */

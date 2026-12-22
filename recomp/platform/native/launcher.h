@@ -15,4 +15,14 @@ struct LaunchPlan {
    the controls); false: Quit. */
 bool launcher_run(const std::string &rom, LaunchPlan *plan);
 
+/* the launcher's look and input on a window (Dear ImGui), also the Android in-game menu's (host_sdl.cpp) */
+struct SDL_Window;
+struct SDL_Renderer;
+union SDL_Event;
+float launcher_ui_scale(int w, int h);   /* Android: for a screen of w x h */
+void  launcher_ui_begin(SDL_Window *win, SDL_Renderer *r, float scale);
+void  launcher_ui_event(const SDL_Event &e);
+void  launcher_ui_touch(void);           /* Android: after NewFrame */
+void  launcher_ui_end(void);
+
 std::string rom_check_path(const char *path);   /* runner.cpp: "" if it is the cartridge, else why not */

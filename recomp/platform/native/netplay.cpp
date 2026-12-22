@@ -29,6 +29,9 @@
 #include <thread>
 #include <vector>
 
+#ifdef __ANDROID__
+#include "android_host.h"
+#endif
 #include "host_sdl.h"
 #include "native_machine.h"
 #include "netplay.h"
@@ -414,6 +417,12 @@ static uint32_t h_now_ms(void *ctx) { (void)ctx; return rbe_mono_ms(); }
 
 /* ---- before the match: the waiting screen and the seal's transfer ----------------------------------- */
 
+#ifdef __ANDROID__
+#define STOP_HOW "BACK TO STOP"
+#else
+#define STOP_HOW "ESC OR CLOSE THE WINDOW TO STOP"
+#endif
+
 static void wait_screen(double secs)
 {
     char l2[48], l3[48];
@@ -425,7 +434,7 @@ static void wait_screen(double secs)
     int s = (int)secs;
     snprintf(l3, sizeof l3, "%d:%02d", s / 60, s % 60);
     const char *lines[] = { N.seat == 0 ? "WAITING FOR PLAYER 2" : "WAITING FOR THE HOST", "", l2, l3, "",
-                            "ESC OR CLOSE THE WINDOW TO STOP" };
+                            STOP_HOW };
     host_wait_screen(lines, 6);
 }
 
@@ -519,6 +528,9 @@ static void np_bye(void)
 void netplay_run(uint64_t frames)
 {
     s_played = frames == 0;
+#ifdef __ANDROID__
+    if (s_played) android_low_latency_wifi(true);   /* Wi-Fi's power saving holds packets back 100 ms and more */
+#endif
     if (N.seats != 2 || N.seat < 0 || N.seat >= N.seats) np_fail("--seat 0 or 1 (two seats)");
     if (N.transport != "ice" && (N.bind.empty() || (N.seat && N.peer.empty())))
         np_fail("--bind HOST:PORT (and --peer HOST:PORT for the guest)");
@@ -647,7 +659,7 @@ void netplay_run(uint64_t frames)
                     char l3[48];
                     int s = (int)((drawn - held) / 1e6);
                     snprintf(l3, sizeof l3, "%d:%02d", s / 60, s % 60);
-                    const char *lines[] = { "WAITING FOR THE OTHER PLAYER", "", l3, "", "ESC OR CLOSE THE WINDOW TO STOP" };
+                    const char *lines[] = { "WAITING FOR THE OTHER PLAYER", "", l3, "", STOP_HOW };
                     host_wait_screen(lines, 5);
                 }
             }
@@ -658,6 +670,9 @@ void netplay_run(uint64_t frames)
             fprintf(stderr, "[netplay] the other player left\n");
             fflush(stderr);
             host_message("The other player left the game, or the connection to them was lost.");
+#ifdef __ANDROID__
+            android_relaunch();   /* back to the launcher, as after any game there */
+#endif
             exit(0);
         }
         if (!frames) continue;

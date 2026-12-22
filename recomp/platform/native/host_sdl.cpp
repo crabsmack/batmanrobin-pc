@@ -44,6 +44,7 @@ extern "C" {
 #include "video/genesis_bus.h"
 }
 #include "controls.h"
+#include "crash_report.h"
 #include "host_sdl.h"
 #include "native_machine.h"
 #include "options.h"
@@ -64,6 +65,18 @@ extern "C" {
 #else
 #include <sys/wait.h>
 #include <sys/stat.h>
+#ifdef __ANDROID__
+#include <dlfcn.h>
+#include <unistd.h>
+#include <android/native_window.h>
+#include <SDL_syswm.h>
+#include "imgui.h"
+#include "imgui_impl_sdl2.h"
+#include "imgui_impl_sdlrenderer2.h"
+#include "android_host.h"
+#include "launcher.h"
+#include "netplay.h"
+#endif
 #endif
 
 #define BR_TITLE "The Adventures of Batman and Robin"
@@ -213,6 +226,24 @@ bool host_pick_rom(char *path, size_t cap)
         return *t != 0;
     }
     if (host_messages_printed()) return false;   /* nobody to choose */
+#ifdef __ANDROID__
+    /* the system's picker; the chosen file arrives as rom.new and takes rom.md's place once it is the game.
+       false: path holds why ("" = cancelled) */
+    std::string got, why, dst = options_exe_dir() + "/rom.md";
+    if (android_pick_rom(&got, &why)) {
+        why = rom_check_path(got.c_str());
+        if (why.empty()) {
+            if (rename(got.c_str(), dst.c_str()) == 0) { snprintf(path, cap, "%s", dst.c_str()); return true; }
+            why = "The ROM could not be kept in the app's folder.";
+        } else {
+            why = "That file isn't The Adventures of Batman and Robin (USA cartridge). Other versions of the cartridge "
+                  "aren't supported.";
+        }
+        remove(got.c_str());
+    }
+    snprintf(path, cap, "%s", why.c_str());
+    return false;
+#endif
     return pick_file(path, cap, "Genesis / Mega Drive ROM (*.md, *.bin, *.gen, *.smd)\0*.md;*.bin;*.gen;*.smd\0All files\0*.*\0",
                      "*.md *.bin *.gen *.smd", "The Adventures of Batman and Robin - choose your ROM of the cartridge (USA)",
                      "The Adventures of Batman and Robin - choose your ROM (USA)");
@@ -243,6 +274,71 @@ static uint64_t s_next;
 static double s_period;
 static int s_audio;
 static uint64_t s_scaling_keys;  /* F4 presses (the exit's picture line) */
+
+#ifdef __ANDROID__
+/* Android holds a game to 60 Hz on a faster display unless its window asks for more (Android 15 and later),
+   and the window's surface is a new one each time the app comes back. ANativeWindow_setFrameRate is
+   API 30's: looked up, so older systems still run. */
+static void android_frame_rate(void)
+{
+    typedef int32_t (*SetRate)(ANativeWindow *, float, int8_t);
+    /* by the library's name: RTLD_DEFAULT doesn't see libandroid from a library Java loaded */
+    static void *lib = dlopen("libandroid.so", RTLD_NOW);
+    static SetRate set_rate = lib ? (SetRate)dlsym(lib, "ANativeWindow_setFrameRate") : nullptr;
+    SDL_SysWMinfo wm;
+    SDL_VERSION(&wm.version);
+    if (!s_win) return;
+    if (!set_rate || !SDL_GetWindowWMInfo(s_win, &wm) || !wm.info.android.window) {
+        fprintf(stderr, "[native] can't ask the display for its rate: %s\n", set_rate ? "no window surface" : "not in this Android");
+        return;
+    }
+    float hz = g_opt.high_fps > 60 ? (float)g_opt.high_fps : 60.0f;
+    int rc = set_rate(wm.info.android.window, hz, 0);
+    fprintf(stderr, "[native] asked the display for %.0f Hz: %s\n", hz, rc == 0 ? "ok" : "refused");
+}
+
+/* The app left and shown again (the home gesture, another app, the screen off). The window loses the focus
+   first; Android says the app is hidden a second or more later, and SDL stops this thread only then. In
+   between, the game ran on where nobody saw it and the sound stuttered. So the game stops at the first sign:
+   the sound fades out and host_input waits (android_held) until the app is shown and has the focus again.
+   The recording is written each time: a hidden app is usually ended without notice.
+   Online the other player's game goes on, so this one does too until Android stops it: only being hidden
+   ends its sound. */
+static bool s_away, s_hidden;
+
+static bool android_held(void)
+{
+    if (!s_away) return false;
+    if (s_hidden || !(SDL_GetWindowFlags(s_win) & SDL_WINDOW_INPUT_FOCUS)) return true;
+    s_away = false;
+    host_present_clock_reset();
+    if (s_audio) audio_set_playback_enabled(1);
+    fprintf(stderr, "[native] going on\n");
+    return false;
+}
+
+static void android_app_event(const SDL_Event &e)
+{
+    bool lost = e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST && !netplay_enabled();
+    if (lost || e.type == SDL_APP_WILLENTERBACKGROUND) {
+        if (!lost) s_hidden = true;
+        if (!s_away) {
+            s_away = true;
+            if (s_audio) audio_fade_out();
+            crash_log_save();
+        }
+        fprintf(stderr, "[native] %s\n", lost ? "focus lost: waiting" : "hidden");
+    } else if (e.type == SDL_APP_DIDENTERFOREGROUND) {
+        s_hidden = false;
+        android_frame_rate();
+        /* the new surface starts at swap interval 1 (SDL sets ours only on the first): with more pictures a
+           second than Android shows, each present would wait for the screen and the game run slow */
+        int vs = SDL_GL_SetSwapInterval(0);
+        if (vs != 0) fprintf(stderr, "[native] swap interval: %s\n", SDL_GetError());
+        fprintf(stderr, "[native] shown again\n");
+    }
+}
+#endif
 
 static int make_renderer(void)
 {
@@ -330,13 +426,30 @@ int host_open(const char *title)
         win_w = vw * k;
         win_h = 224 * k;
     }
-    s_win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h,
-                             SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+    Uint32 wflags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+#ifdef __ANDROID__
+    wflags |= SDL_WINDOW_FULLSCREEN_DESKTOP;   /* the system bars hidden */
+#endif
+    s_win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h, wflags);
+#ifdef __ANDROID__
+    /* started behind the lock screen, or left at once: there is no surface until the app is shown. The event
+       pump waits while it is hidden, so this counts only time on screen (10 s) */
+    for (int i = 0; !s_win && i < 200; i++) {
+        if (i == 0) fprintf(stderr, "[native] no window yet (%s): waiting to be shown\n", SDL_GetError());
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) if (e.type == SDL_QUIT) return 0;
+        SDL_Delay(50);
+        s_win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h, wflags);
+    }
+#endif
     if (!s_win) { fprintf(stderr, "[native] SDL window: %s\n", SDL_GetError()); return 0; }
     int tw, th;   /* testing: BR_WINDOW_SIZE=W,H the window's size in place of 3x (R32's check) */
     if (const char *t = getenv("BR_WINDOW_SIZE"))
         if (sscanf(t, "%d,%d", &tw, &th) == 2 && tw > 0 && th > 0) SDL_SetWindowSize(s_win, tw, th);
     if (!make_renderer()) return 0;
+#ifdef __ANDROID__
+    android_frame_rate();
+#endif
     controls_devices_init();   /* settings.ini's [playerN], then every controller plugged in */
     audio_mixer_init();
     s_audio = audio_init((int)GENESIS_PSG_SAMPLE_RATE_NTSC) == 0;
@@ -452,12 +565,45 @@ void host_level_skip(uint16_t *pad1)   /* runner.cpp: this frame's press of the 
     exit(0);
 }
 
+#ifdef __ANDROID__
+static void menu_open(void);
+static bool s_menu_want;
+
+/* the controller's Back/Select, unless it is bound on the Controls page */
+static bool menu_event(const SDL_Event &e)
+{
+    if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_AC_BACK) return !e.key.repeat;
+    if (e.type == SDL_FINGERDOWN) {   /* a touch: only where there is no controller to press Back on */
+        return !controls_player_pad(0);
+    }
+    if (e.type != SDL_CONTROLLERBUTTONDOWN || e.cbutton.button != SDL_CONTROLLER_BUTTON_BACK) return false;
+    for (int p = 0; p < CTL_PLAYERS; p++)
+        for (int b = 0; b < CB_COUNT; b++)
+            for (int s = 0; s < CTL_SLOTS; s++)
+                if (g_controls[p].pad[b][s].kind == PadIn::BUTTON && g_controls[p].pad[b][s].code == SDL_CONTROLLER_BUTTON_BACK) return false;
+    return true;
+}
+#endif
+
 void host_input(uint16_t pads[2])
 {
     hotkey_test();
     s_pads_osd = s_win != nullptr;
     SDL_Event e;
+#ifdef __ANDROID__
+    for (;;) {
+        if (!SDL_PollEvent(&e)) {
+            if (!android_held()) {
+                if (!s_menu_want) break;
+                s_menu_want = false;
+                menu_open();
+                continue;
+            }
+            if (!SDL_WaitEventTimeout(&e, 100)) continue;
+        }
+#else
     while (SDL_PollEvent(&e)) {
+#endif
         if (e.type == SDL_QUIT || (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE))
             host_quit();
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) {
@@ -492,6 +638,10 @@ void host_input(uint16_t pads[2])
         }
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F8 && !e.key.repeat) shader_toggle();
         if (e.type == SDL_RENDER_DEVICE_RESET) make_renderer();
+#ifdef __ANDROID__
+        android_app_event(e);
+        if (menu_event(e)) s_menu_want = true;
+#endif
         level_skip_event(e);   /* testing only (BR_LEVEL_SKIP) */
         pad_event(e);
     }
@@ -1043,6 +1193,8 @@ static bool backbuffer_shot(const uint32_t *fb, int stride, int w, int h, int ww
 }
 
 /* The picture into the window (R32's scaling, R34's shader preset), the hotkeys' message over it */
+static SDL_Rect s_shown_src, s_shown_dst;   /* the last picture: s_tex's part and where it went (the Android menu) */
+
 static void draw(const uint32_t *fb, int stride, int w, int h)
 {
     if (!s_ren || !s_tex || w <= 0 || h <= 0) return;
@@ -1054,6 +1206,8 @@ static void draw(const uint32_t *fb, int stride, int w, int h)
     if (mode == SCALE_INTEGER && k >= 1) s = k;
     SDL_Rect dst = { (int)((ww - w * s) / 2), (int)((wh - h * s) / 2), (int)(w * s), (int)(h * s) };
     SDL_Rect src = { 0, 0, w, h };
+    s_shown_src = src;
+    s_shown_dst = dst;
     /* sharp_bilinear between whole multiples: nearest to k times into a target texture, then linear to the
        fitted size (each game pixel k screen pixels plus at most one blended one where it meets the next);
        at a whole multiple, or with no render targets, it is drawn as nearest */
@@ -1088,8 +1242,36 @@ static void draw(const uint32_t *fb, int stride, int w, int h)
         }
     }
     bool last = backbuffer_shot(shown, shown_stride, w, h, ww, wh);
+#ifdef __ANDROID__
+    /* the log's health line, every 10 s: pictures a second, and how long handing one over takes */
+    static uint64_t t10 = SDL_GetPerformanceCounter(), waited = 0;
+    static int pictures = 0;
+    uint64_t p0 = SDL_GetPerformanceCounter();
     SDL_RenderPresent(s_ren);
+    uint64_t p1 = SDL_GetPerformanceCounter();
+    double f = (double)SDL_GetPerformanceFrequency();
+    waited += p1 - p0;
+    pictures++;
+    if ((double)(p1 - t10) >= 10 * f) {
+        fprintf(stderr, "[native] %.1f pictures/s, %.2f ms each to present\n",
+                pictures * f / (double)(p1 - t10), (double)waited * 1000.0 / f / pictures);
+        t10 = p1; waited = 0; pictures = 0;
+    }
+#else
+    SDL_RenderPresent(s_ren);
+#endif
     if (last) host_quit();
+}
+
+/* most of a wait asleep, its end spent looking at the clock: SDL_Delay counts whole ms and Windows may add one;
+   Android's sleep is exact to about 0.1 ms, and a phone's battery pays for the looking */
+static void pace_sleep(double left_ms)
+{
+#ifdef __ANDROID__
+    if (left_ms > 0.35) usleep((useconds_t)((left_ms - 0.25) * 1000));
+#else
+    if (left_ms > 2.0) SDL_Delay((Uint32)(left_ms - 1.5));
+#endif
 }
 
 static int s_at_started;     /* high_fps: the present clock has started */
@@ -1110,7 +1292,7 @@ void host_present_at(const uint32_t *fb, int stride, int w, int h, double t_us)
     if (now > due + 4 * s_period) s_at_base += now - due;
     while ((now = (double)SDL_GetPerformanceCounter()) < due) {
         double left_ms = (due - now) * 1000.0 / f;
-        if (left_ms > 2.0) SDL_Delay((Uint32)(left_ms - 1.5));
+        pace_sleep(left_ms);
     }
     draw(fb, stride, w, h);
 }
@@ -1136,6 +1318,10 @@ void host_wait_screen(const char *const *lines, int n)
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_QUIT || (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE)) quit = true;
+#ifdef __ANDROID__
+        android_app_event(e);
+        if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_AC_BACK) quit = true;
+#endif
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) {
             Uint32 f = SDL_GetWindowFlags(s_win);
             SDL_SetWindowFullscreen(s_win, (f & SDL_WINDOW_FULLSCREEN_DESKTOP) ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
@@ -1176,6 +1362,114 @@ void host_present(const uint32_t *fb, int stride, int w, int h)
     if (now > s_next + (uint64_t)(4 * s_period)) s_next = now;
     while ((now = SDL_GetPerformanceCounter()) < s_next) {
         double left_ms = (double)(s_next - now) * 1000.0 / (double)SDL_GetPerformanceFrequency();
-        if (left_ms > 2.0) SDL_Delay((Uint32)(left_ms - 1.5));
+        pace_sleep(left_ms);
     }
 }
+
+#ifdef __ANDROID__
+/* ---- the in-game menu (Android: no F keys and no window to close) -------------------------------------
+   The controller's Back/Select, the system's Back, or a touch when there is no controller. The game stops
+   under it, its sound faded out; what it changes is what the F keys change on a PC (options.cpp, rewind.cpp).
+   Online the other player's game can't stop: a second press within 3 s leaves instead. */
+
+[[noreturn]] static void to_launcher(void)
+{
+    fprintf(stderr, "[native] menu: to the launcher\n");
+    android_relaunch();
+    host_quit();
+}
+
+static void menu_open(void)
+{
+    if (netplay_enabled()) {
+        static uint64_t asked;
+        uint64_t now = SDL_GetTicks64();
+        if (asked && now - asked < 3000) to_launcher();
+        asked = now;
+        host_osd("AGAIN TO LEAVE THE GAME");
+        return;
+    }
+    if (!s_ren || !s_tex) return;
+    fprintf(stderr, "[native] menu\n");
+    if (s_audio) audio_fade_out();
+    int ww = 0, wh = 0;
+    SDL_GetRendererOutputSize(s_ren, &ww, &wh);
+    const float k = launcher_ui_scale(ww, wh);
+    launcher_ui_begin(s_win, s_ren, k);
+    enum { STAY, RESUME, LAUNCHER, QUIT } pick = STAY;
+    bool first = true;
+    while (pick == STAY) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_QUIT) pick = QUIT;
+            android_app_event(e);
+            pad_event(e);
+            if (e.type == SDL_RENDER_DEVICE_RESET) make_renderer();
+            if (!first && ((e.type == SDL_KEYDOWN && !e.key.repeat && (e.key.keysym.sym == SDLK_AC_BACK || e.key.keysym.sym == SDLK_ESCAPE)) ||
+                           (e.type == SDL_CONTROLLERBUTTONDOWN && (e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK ||
+                                                                   e.cbutton.button == SDL_CONTROLLER_BUTTON_START ||
+                                                                   e.cbutton.button == SDL_CONTROLLER_BUTTON_B)))) {
+                if (pick == STAY) pick = RESUME;
+                continue;
+            }
+            launcher_ui_event(e);
+        }
+        ImGui_ImplSDLRenderer2_NewFrame();
+        ImGui_ImplSDL2_NewFrame();
+        ImGui::NewFrame();
+        launcher_ui_touch();
+        ImGui::SetNavCursorVisible(true);
+        ImGuiIO &io = ImGui::GetIO();
+        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2), 0, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(440 * k, 0));
+        ImGui::Begin("menu", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        const ImVec2 row(-1, 38 * k);
+        auto item = [&](const std::string &label, const char *id) { return ImGui::Button((label + "###" + id).c_str(), row); };
+        if (item("Resume", "resume")) pick = RESUME;
+        if (first) ImGui::SetItemDefaultFocus();
+        if (rewind_on()) {
+            bool used = false;
+            std::string slot = "slot " + std::to_string(rewind_slot(&used));
+            if (item("Quick save (" + slot + ")", "save")) { rewind_key_save(); pick = RESUME; }
+            ImGui::BeginDisabled(!used);
+            if (item("Quick load (" + slot + (used ? ")" : ", empty)"), "load")) { rewind_key_load(); pick = RESUME; }
+            ImGui::EndDisabled();
+            if (item("Next slot", "slot")) rewind_slot_next();
+        }
+        ImGui::Separator();
+        static const char *const scal[] = {"even pixels", "whole number", "sharp"};
+        if (item("Aspect: " + (!g_opt.widescreen ? std::string("4:3") : options_aspect_name(g_opt.ws_margin) + (g_opt.widescreen_gameplay ? ", wide gameplay" : "")), "ws"))
+            options_toggle_widescreen();
+        if (item("Frame rate: " + std::to_string(g_opt.high_fps ? g_opt.high_fps : 60), "hf")) options_toggle_high_fps();
+        if (item(std::string("Scaling: ") + scal[options_scaling()], "scale")) options_toggle_scaling();
+        ImGui::Separator();
+        if (item("Launcher: options, controls (ends this game)", "launcher")) pick = LAUNCHER;
+        if (item("Quit", "quit")) pick = QUIT;
+        ImGui::End();
+        ImGui::Render();
+        SDL_SetRenderDrawColor(s_ren, 0, 0, 0, 255);
+        SDL_RenderClear(s_ren);
+        SDL_RenderCopy(s_ren, s_tex, &s_shown_src, &s_shown_dst);   /* the game where it stopped, dimmed */
+        SDL_SetRenderDrawBlendMode(s_ren, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(s_ren, 0, 0, 0, 150);
+        SDL_RenderFillRect(s_ren, nullptr);
+        SDL_SetRenderDrawBlendMode(s_ren, SDL_BLENDMODE_NONE);
+        ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), s_ren);
+        SDL_RenderPresent(s_ren);
+        SDL_Delay(12);
+        first = false;
+    }
+    launcher_ui_end();
+    if (pick == LAUNCHER) to_launcher();
+    if (pick == QUIT) host_quit();
+    /* the button that chose isn't the game's: until it is let go (2 s at most) */
+    for (int i = 0; i < 100 && controls_any_pad_held(); i++) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) { android_app_event(e); pad_event(e); }
+        SDL_Delay(20);
+    }
+    s_menu_want = false;
+    host_present_clock_reset();
+    if (!s_away && s_audio) audio_set_playback_enabled(1);   /* s_away: android_held does it */
+}
+#endif
