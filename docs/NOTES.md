@@ -3105,6 +3105,56 @@ only while a frame is drawn, or the name tables (masked from `game_crc32` by the
     times), the stage-3 PlaceOnScreen sites at x 350, the flights' lane jets
     (Enemy_Jet_SpawnMissileLauncher: 2 objects in the control, 0 widened).
 
+### Ultrawide: 21:9, 32:9, 48:9 (2026-12-21)
+
+The view is 320 + 2 x `g_opt.ws_margin` px: 40 a side at 16:9 (400), 104 at 21:9 (528), 240 at 32:9 (800), 440
+at 48:9 (1200, `WS_MARGIN_MAX`). `widescreen` also takes any W:H between 16:9 and 48:9; `auto` is the display's
+shape. Everything below is for margins over 40 only: 4:3 and 16:9 run the code they ran before (measured below).
+
+- **The renderer**: the engine's genesis_vdp.c holds a 16:9 line. `platform/native/gvdp_wide.cmake` makes a
+  patched copy of it in the build tree (the submodule stays clean; a pattern that no longer matches stops the
+  configure step): lines of 1280 px, a sprite x past the 9-bit range (`GVDP_WIDE_X_MASK`, gvdp_wide.h), more
+  margin V-scroll columns, and a hook on each line's plane pixels (`plane_hook`, widescreen.cpp).
+- **Far margins** (`far_map`, `far_line`): a 512 or 1024 px plane is narrower than the view, so past the name
+  table's own lap the streamed maps' cells are read from the level map, line by line, in the hook.
+- **Pictures**: the street's facade folds over several segments. The raster scenes' rows go on at their own
+  period in the hook (`raster_planes`), also where a row's last ring ends up to a period inside the 4:3 view,
+  and a row of separate pictures all round its plane (the card hall's rail) keeps the plane's wrap. The clouds
+  ($2300) open in the flight's tunnel and count as one. The hall's beam and the balloon show one lap; the Freeze
+  arena shows nothing past what 16:9 shows.
+- **The street's fires**: the game burns one and moves it ~550 px on while the last is off the 4:3 screen. Both
+  places are in the wide view, so it draws the one fire at all five (`k_fire_at`).
+- **What starts when** (game/c/012E02.c Trigger_RunX, dk_ws.h `WS_FIGHT_R` / `WS_FAR_R`): with 16:9's rule
+  (every trigger at the view's edge) 48:9 locked each arena's camera 400 px short of its place. Now the fights
+  (waves, camera locks, bosses, weapon drops) fire at 16:9's 40 px, and what stands in the world (cans, urns,
+  boxes, brutes, plants, tanks, bomb droppers: `stands_in_world`) fires as the wide view reaches it, ahead of the
+  fights before it in g_TriggerList (its element is taken out of the list). Screen-placed enemies start past the
+  wide edge (R20's `ws_place_x`); world-placed wave entries just outside the 4:3 view are moved there too
+  (006FEA.c), unless they drop in from above. The airship's own runner (02F58C.c) keeps the wide edge.
+- **Enemies deleted as they were made** (2026-12-23): the ops with their x bounds in the script (Op2_KillOffScrX /
+  KillOffScrBox, and Op2_BranchOffScrBox / X where the bounds are outside the 4:3 screen on both sides) kept them, so
+  an enemy placed for the wide edge was already past them: the flight's at 400-700 (screen x 580 at 32:9, 780 at
+  48:9, where every one of 113 died on its first frames) and the toy figures' at 400-520. The bounds now move out by
+  `WS_FAR_L` / `WS_FAR_R` (0007FC.c). World-placed wave entries go to the wide edge at most (006FEA.c).
+- **The flight's stop** ("no C for code address $0045F9", 32:9 and 48:9, once its enemies live): 13 courses of the
+  zigzag biplanes and drones (e.g. $02DAAE-$02DB69) end with a leg 500-600 px long and no op after it. In 4:3 the kill
+  box always takes the enemy on that leg. Placed 240-440 px further right it reaches the leg's end inside the view,
+  Op2_GotoVector2 goes on at vector 2, and that is the next spawner's code (`45F9`, lea (xxx).l,a2). Now the
+  coroutine's step returns there and the enemy flies straight on to the box (003ADE.c), its target speeds set to the
+  cruise speed as a leg sets them: left cleared, as arriving at a point leaves them, it stops there and the flight's waves wait for good. All uses of the
+  SetVector2HereGoto family were scanned: only these 13 end so, and 4:3 can't get there without crashing.
+- **Lines cut short** (the lab and the flight at 20:9, the lab at 21:9): `raster_reach` left out how far a row may end
+  inside the 4:3 view (raster_line_row's slack).
+- **Self-checks**: past 16:9 each margin check runs on every 8th frame (`BR_WS_CHECK_EVERY=1`: every one).
+- **Measured** (headless, a scripted player, the 19 `start_stage` sections, ~2,000 frames each, against the
+  build of 7e3834f): 4:3 and 16:9-gameplay `--digest --digest-fb` equal at every tick (16 sections), 16:9 and
+  16:9-gameplay screenshots equal (19 sections). 48:9 and 32:9 without -gameplay: the game's digest equal to
+  4:3's at every tick; with -gameplay equal with and without `--no-render`. 48:9 with and without -gameplay,
+  32:9-gameplay and 21:9-gameplay: no terrain, sprite or HUD errors. `HF_SELFTEST=1` at 120 Hz, 48:9-gameplay:
+  0 errors in 16 sections. The slowest scenes run at ~110-120 fps headless with 8 runs at once.
+- **Not measured**: whole levels played by hand, the bosses' fights at 48:9, two players, netplay between
+  machines (`NP_VERSION` is netplay-6: older builds are refused).
+
 ## Phase 6: high fps (R3, E4, hfps-p6, 2026-10-30)
 
 `high_fps=H` (120, 144, ...; F9 in played runs) shows the frames of an H Hz clock between two logic

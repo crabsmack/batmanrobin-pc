@@ -8,6 +8,10 @@
 /* a word into a call argument's high half (move.w to the long's address) */
 static void set_arg_high(u32 *arg, uint16_t w) { *arg = ((uint32_t)w << 16) | ((uint32_t)*arg & 0xFFFFu); }
 
+#if DK_MODE_NATIVE
+static constexpr uint16_t COURSE_END = 0x45F9;   /* lea (xxx).l,a2: 68000 code, never an a2 op's address */
+#endif
+
 /* NEXT at the script: the handler its word names, jumped to */
 static uint32_t jump_next(const u16 **script)
 {
@@ -119,6 +123,22 @@ uint32_t Op2_GotoVector1(const Vm2Obj *self)
 uint32_t Op2_GotoVector2(const Vm2Obj *self)
 {
     const u16 *script = self->vector[2];
+#if DK_MODE_NATIVE
+    /* 13 of the stage 2 flight's courses (the zigzag biplanes and drones, e.g. $02DAAE-$02DB69) end with a leg
+       500-600 px long and no op after it: the kill box takes the enemy on the way, and vector 2 is left on
+       the next spawner's `lea (script).l,a2`. Past 16:9 it starts so much further right that the leg can end
+       in the view. The course is over then: the step returns and the enemy flies straight on to the box, at
+       its cruise speed (Op2_BranchPastTarget's Op2_HeadingFromVel has cleared the target speeds, which
+       a next leg would set: it would brake to a stop there, and the waves wait for it) */
+    if (*script == COURSE_END) {
+        Vm2Motion *mot = dk::handle<Vm2Motion>(self->motion);
+        mot->target_x = mot->cruise_x;   /* as Op2_CruiseTargets for a leg: along the heading (Mot_SteerToHeading) */
+        mot->target_y = mot->cruise_y;
+        PTR(const u16) back;
+        back.v = dk::pop_long();
+        script = back;
+    }
+#endif
     jump_next(&script);
     return ADDR68(script);
 }

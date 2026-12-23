@@ -75,6 +75,8 @@ if(NOT TARGET br_rcheevos)
     endif()
 endif()
 
+include("${NATIVE_DIR}/gvdp_wide.cmake")
+
 function(native_runner TARGET)
     cmake_parse_arguments(NR "" "" "SOURCES;DEFS" ${ARGN})
     if(BR_ANDROID_APP)
@@ -122,7 +124,7 @@ function(native_runner TARGET)
         "${NATIVE_DIR}/joincode.cpp"
         "${CMAKE_SOURCE_DIR}/game/runtime/crash_win.cpp"
         "${RUNNER_ROOT}/fiber_compat.c"
-        "${RUNNER_ROOT}/video/genesis_vdp.c"
+        "${GVDP_WIDE_C}"   # the engine's video/genesis_vdp.c, widened (gvdp_wide.cmake)
         "${RUNNER_ROOT}/external/superzazu/z80.c"
         # the sound chips and their mixer (played runs; a headless run empties the queue each frame)
         "${RUNNER_ROOT}/audio.c"

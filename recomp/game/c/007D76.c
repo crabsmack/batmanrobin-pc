@@ -32,7 +32,7 @@ static void ws_direct_piece(uint16_t py, uint16_t px, const SprPiece *p, uint16_
     if (ws_hud_direct_kind())
         return;
     int sx = (int16_t)px - 0x20, sy = (int16_t)py - 0x20;
-    if (sx < -112 || sx >= 400)
+    if (sx < -32 - ws_draw_reach() || sx >= 320 + ws_draw_reach())
         return;
     WsDrawPiece m;
     m.x = (int16_t)sx;

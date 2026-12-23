@@ -48,6 +48,7 @@ extern "C" {
 #include "controls.h"
 #include "crash_report.h"
 #include "host_sdl.h"
+#include "native_machine.h"
 #include "options.h"
 #include "osd_font.h"
 #include "shader.h"
@@ -366,12 +367,12 @@ static int make_renderer(void)
     if (!s_ren) s_ren = SDL_CreateRenderer(s_win, -1, 0);
     if (!s_ren) { fprintf(stderr, "[native] SDL renderer: %s\n", SDL_GetError()); return 0; }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
-    s_tex = SDL_CreateTexture(s_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 512, 480);
+    s_tex = SDL_CreateTexture(s_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, NM_FB_STRIDE, NM_FB_HEIGHT);
     if (!s_tex) { fprintf(stderr, "[native] SDL texture: %s\n", SDL_GetError()); return 0; }
     SDL_SetTextureScaleMode(s_tex, SDL_ScaleModeNearest);
     shader_open(s_ren);   /* shader_preset (shader.cpp); nothing when it is unset */
     if (!options_shader_preset().empty()) {
-        s_osd_tex = SDL_CreateTexture(s_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 512, 480);
+        s_osd_tex = SDL_CreateTexture(s_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, NM_FB_STRIDE, NM_FB_HEIGHT);
         if (s_osd_tex) SDL_SetTextureBlendMode(s_osd_tex, SDL_BLENDMODE_BLEND);
     }
     return 1;
@@ -421,11 +422,20 @@ int host_open(const char *title)
     if (const char *t = getenv("BR_DISPLAY_TEST"))   /* testing: W,H,HZ in place of the display's */
         if (sscanf(t, "%d,%d,%d", &dm.w, &dm.h, &dm.refresh_rate) != 3) dm = SDL_DisplayMode{};
     options_detect_display(dm.w, dm.h, dm.refresh_rate, true);
+    /* the window: 3x the original picture; an ultrawide view (options.h ws_margin past 16:9's) opens in its
+       own shape, the largest whole multiple up to 3x inside nine tenths of the display */
+    int win_w = 320 * 3, win_h = 224 * 3;
+    if (g_opt.widescreen && g_opt.ws_margin > 40) {
+        int vw = 320 + 2 * g_opt.ws_margin, k = 3;
+        while (k > 1 && dm.w > 0 && (vw * k > dm.w * 9 / 10 || 224 * k > dm.h * 9 / 10)) k--;
+        win_w = vw * k;
+        win_h = 224 * k;
+    }
     Uint32 wflags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
 #ifdef __ANDROID__
     wflags |= SDL_WINDOW_FULLSCREEN_DESKTOP;   /* the system bars hidden */
 #endif
-    s_win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 320 * 3, 224 * 3, wflags);
+    s_win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h, wflags);
 #ifdef __ANDROID__
     /* started behind the lock screen, or left at once: there is no surface until the app is shown. The event
        pump waits while it is hidden, so this counts only time on screen (10 s) */
@@ -434,7 +444,7 @@ int host_open(const char *title)
         SDL_Event e;
         while (SDL_PollEvent(&e)) if (e.type == SDL_QUIT) return 0;
         SDL_Delay(50);
-        s_win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 320 * 3, 224 * 3, wflags);
+        s_win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h, wflags);
     }
 #endif
     if (!s_win) { fprintf(stderr, "[native] SDL window: %s\n", SDL_GetError()); return 0; }
@@ -1186,7 +1196,7 @@ void host_notice_image(const char *const *lines, int n, int ms, const uint32_t *
 
 static bool notice_live(int w, int h)
 {
-    if (w > 512 || h > 480) return false;
+    if (w > NM_FB_STRIDE || h > NM_FB_HEIGHT) return false;
     uint64_t now = SDL_GetTicks64();
     while (!s_notices.empty()) {
         if (!s_notice_until) s_notice_until = now + (uint64_t)s_notices.front().ms;
@@ -1197,7 +1207,7 @@ static bool notice_live(int w, int h)
     return false;
 }
 
-static bool osd_live(int w, int h) { return s_osd[0] && SDL_GetTicks64() < s_osd_until && w <= 512 && h <= 480; }
+static bool osd_live(int w, int h) { return s_osd[0] && SDL_GetTicks64() < s_osd_until && w <= NM_FB_STRIDE && h <= NM_FB_HEIGHT; }
 static bool osd_any(int w, int h)
 {
     bool a = osd_live(w, h), b = notice_live(w, h);
@@ -1214,8 +1224,8 @@ static void osd_box(uint32_t *buf, int w, int h, bool layer, const std::string *
     for (int y = y0 - 3; y < y0 + 10 * n + 1; y++)
         for (int x = x0 - 4; x < x0 + tw + 3; x++) {
             if (x < 0 || x >= w || y < 0 || y >= h) continue;
-            uint32_t p = buf[y * 512 + x];   /* 2/3 black over the picture */
-            buf[y * 512 + x] = layer ? 0xAA000000u
+            uint32_t p = buf[y * NM_FB_STRIDE + x];   /* 2/3 black over the picture */
+            buf[y * NM_FB_STRIDE + x] = layer ? 0xAA000000u
                                      : (p & 0xFF000000u) | ((p >> 16 & 0xFF) / 3) << 16 | ((p >> 8 & 0xFF) / 3) << 8 | (p & 0xFF) / 3;
         }
     for (int l = 0; l < n; l++) {
@@ -1227,7 +1237,7 @@ static void osd_box(uint32_t *buf, int w, int h, bool layer, const std::string *
                 for (int x = 0; x < 8; x++)
                     if (k_osd_font[c - 0x20][y] >> x & 1) {
                         int px = lx + i * 8 + x, py = ly + y;
-                        if (px >= 0 && px < w && py >= 0 && py < h) buf[py * 512 + px] = 0xFFFFFFFFu;
+                        if (px >= 0 && px < w && py >= 0 && py < h) buf[py * NM_FB_STRIDE + px] = 0xFFFFFFFFu;
                     }
         }
     }
@@ -1247,16 +1257,16 @@ void host_notice_into(uint32_t *buf, int stride, int w, int h)
         s_notices.pop_front();
         left = -1;
     }
-    if (s_notices.empty() || w > 512 || h > 480) return;
-    static uint32_t tmp[480 * 512];
-    for (int y = 0; y < h; y++) memcpy(tmp + y * 512, buf + (size_t)y * stride, (size_t)w * 4);
+    if (s_notices.empty() || w > NM_FB_STRIDE || h > NM_FB_HEIGHT) return;
+    static uint32_t tmp[NM_FB_HEIGHT * NM_FB_STRIDE];
+    for (int y = 0; y < h; y++) memcpy(tmp + y * NM_FB_STRIDE, buf + (size_t)y * stride, (size_t)w * 4);
     notice_box(tmp, w, h, false, s_notices.front());
-    for (int y = 0; y < h; y++) memcpy(buf + (size_t)y * stride, tmp + y * 512, (size_t)w * 4);
+    for (int y = 0; y < h; y++) memcpy(buf + (size_t)y * stride, tmp + y * NM_FB_STRIDE, (size_t)w * 4);
     left--;
 }
 
 /* a notice's box: its image (if any) at the left, the lines centred in the rest, the box at the bottom of the
-   picture (buf 512 wide, as osd_box) */
+   picture (buf NM_FB_STRIDE wide, as osd_box) */
 static void notice_box(uint32_t *buf, int w, int h, bool layer, const Notice &t)
 {
     if (t.img.empty()) {
@@ -1270,8 +1280,8 @@ static void notice_box(uint32_t *buf, int w, int h, bool layer, const Notice &t)
     for (int y = y0; y < y0 + bh; y++)   /* the box: 2/3 black over the picture */
         for (int x = x0 - 1; x < x0 + bw + 1; x++) {
             if (x < 0 || x >= w || y < 0 || y >= h) continue;
-            uint32_t p = buf[y * 512 + x];
-            buf[y * 512 + x] = layer ? 0xAA000000u
+            uint32_t p = buf[y * NM_FB_STRIDE + x];
+            buf[y * NM_FB_STRIDE + x] = layer ? 0xAA000000u
                                      : (p & 0xFF000000u) | ((p >> 16 & 0xFF) / 3) << 16 | ((p >> 8 & 0xFF) / 3) << 8 | (p & 0xFF) / 3;
         }
     int ix = x0 + 3, iy = y0 + (bh - t.ih) / 2;   /* the image, alpha-blended over the box */
@@ -1281,13 +1291,13 @@ static void notice_box(uint32_t *buf, int w, int h, bool layer, const Notice &t)
             if (px < 0 || px >= w || py < 0 || py >= h) continue;
             uint32_t s = t.img[(size_t)y * t.iw + x], a = s >> 24;
             if (!a) continue;
-            uint32_t d = buf[py * 512 + px];
+            uint32_t d = buf[py * NM_FB_STRIDE + px];
             if (layer && !(d >> 24)) d = 0;
             uint32_t r = ((s >> 16 & 0xFF) * a + (d >> 16 & 0xFF) * (255 - a)) / 255;
             uint32_t g = ((s >> 8 & 0xFF) * a + (d >> 8 & 0xFF) * (255 - a)) / 255;
             uint32_t b = ((s & 0xFF) * a + (d & 0xFF) * (255 - a)) / 255;
             uint32_t oa = layer ? std::max(a, d >> 24) : (d >> 24);
-            buf[py * 512 + px] = oa << 24 | r << 16 | g << 8 | b;
+            buf[py * NM_FB_STRIDE + px] = oa << 24 | r << 16 | g << 8 | b;
         }
     int tx0 = ix + t.iw + 3, ty0 = y0 + (bh - (10 * t.n - 2)) / 2;   /* the lines, centred in the rest */
     for (int l = 0; l < t.n; l++) {
@@ -1299,13 +1309,13 @@ static void notice_box(uint32_t *buf, int w, int h, bool layer, const Notice &t)
                 for (int x = 0; x < 8; x++)
                     if (k_osd_font[c - 0x20][y] >> x & 1) {
                         int px = lx + i * 8 + x, py = ly + y;
-                        if (px >= 0 && px < w && py >= 0 && py < h) buf[py * 512 + px] = 0xFFFFFFFFu;
+                        if (px >= 0 && px < w && py >= 0 && py < h) buf[py * NM_FB_STRIDE + px] = 0xFFFFFFFFu;
                     }
         }
     }
 }
 
-/* the boxes and the text into buf (512 wide): over the picture copied there, or (layer: the shaded
+/* the boxes and the text into buf (NM_FB_STRIDE wide): over the picture copied there, or (layer: the shaded
    picture's, drawn over it after the chain) on a clear layer of their own, the box black at 2/3 alpha.
    The hotkeys' message at the top, a notice at the bottom. */
 static void osd_paint(uint32_t *buf, int w, int h, bool layer)
@@ -1319,23 +1329,23 @@ static void osd_paint(uint32_t *buf, int w, int h, bool layer)
 
 static const uint32_t *osd_overlay(const uint32_t *fb, int *stride, int w, int h)
 {
-    static uint32_t buf[480 * 512];   /* the texture's size */
+    static uint32_t buf[NM_FB_HEIGHT * NM_FB_STRIDE];   /* the texture's size */
     if (!osd_any(w, h)) return fb;
-    for (int y = 0; y < h; y++) memcpy(buf + y * 512, fb + y * *stride, (size_t)w * 4);
+    for (int y = 0; y < h; y++) memcpy(buf + y * NM_FB_STRIDE, fb + y * *stride, (size_t)w * 4);
     osd_paint(buf, w, h, false);
-    *stride = 512;
+    *stride = NM_FB_STRIDE;
     return buf;
 }
 
 /* ... the layer over the shaded picture (shader.cpp): s_osd_tex at dst; false if there is no message */
 static bool osd_layer(int w, int h)
 {
-    static uint32_t buf[480 * 512];
+    static uint32_t buf[NM_FB_HEIGHT * NM_FB_STRIDE];
     if (!s_osd_tex || !osd_any(w, h)) return false;
     memset(buf, 0, sizeof buf);
     osd_paint(buf, w, h, true);
     SDL_Rect src = { 0, 0, w, h };
-    return SDL_UpdateTexture(s_osd_tex, &src, buf, 512 * 4) == 0;
+    return SDL_UpdateTexture(s_osd_tex, &src, buf, NM_FB_STRIDE * 4) == 0;
 }
 
 static void save_bmp(const char *path, void *pixels, int w, int h, int pitch)
@@ -1753,7 +1763,7 @@ static void menu_open(void)
         }
         ImGui::Separator();
         static const char *const scal[] = {"even pixels", "whole number", "sharp"};
-        if (item(std::string("Aspect: ") + (g_opt.widescreen_gameplay ? "16:9, wide gameplay" : g_opt.widescreen ? "16:9" : "4:3"), "ws"))
+        if (item("Aspect: " + (!g_opt.widescreen ? std::string("4:3") : options_aspect_name(g_opt.ws_margin) + (g_opt.widescreen_gameplay ? ", wide gameplay" : "")), "ws"))
             options_toggle_widescreen();
         if (item("Frame rate: " + std::to_string(g_opt.high_fps ? g_opt.high_fps : 60), "hf")) options_toggle_high_fps();
         if (item(std::string("Scaling: ") + scal[options_scaling()], "scale")) options_toggle_scaling();

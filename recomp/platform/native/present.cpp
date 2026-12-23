@@ -47,6 +47,7 @@ extern "C" {
 #include "options.h"
 #include "present.h"
 #include "spr_host.h"
+#include "gvdp_wide.h"   /* the renderer's wide sizes: after every engine header */
 #include "widescreen.h"
 
 extern "C" const uint32_t *nm_palette(void);   /* machine.cpp: the output palette (ARGB) */
@@ -589,6 +590,14 @@ static void self_report(void)
    same object, the same nth of its nodes); *n counts the walk's sprites on the chain, *matched those
    moved (or still: a step of 0) from their object's previous place. */
 
+/* a drawn x word `back` px to the left: signed 16-bit in the wide view (gvdp_wide.h; the masking word stays,
+   and an ordinary x never becomes it), else its 10 bits */
+static uint16_t moved_x(uint16_t x, int back)
+{
+    if (!gvdp_wide_signed_x()) return (uint16_t)((x & ~0x3FF) | ((x - back) & 0x3FF));
+    return x == GVDP_WIDE_X_MASK ? x : (uint16_t)(x - back);
+}
+
 static void move_sprites(const Cap &c, double alpha, GVDP *v, uint64_t *n, uint64_t *matched, uint8_t *dirty)
 {
     uint32_t sb = (uint32_t)(c.base.reg[5] & 0x7F) << 9;
@@ -606,8 +615,8 @@ static void move_sprites(const Cap &c, double alpha, GVDP *v, uint64_t *n, uint6
                 int by = (int)((1.0 - alpha) * t.dy + (t.dy >= 0 ? 0.5 : -0.5));
                 if (bx || by) {
                     uint32_t e = sb + (uint32_t)link * 8;
-                    int y = w16(v->vram, e) - by, x = w16(v->vram, e + 6) - bx;
-                    int ny = (w16(v->vram, e) & ~0x3FF) | (y & 0x3FF), nx = (w16(v->vram, e + 6) & ~0x3FF) | (x & 0x3FF);
+                    int y = w16(v->vram, e) - by;
+                    int ny = (w16(v->vram, e) & ~0x3FF) | (y & 0x3FF), nx = moved_x((uint16_t)w16(v->vram, e + 6), bx);
                     put16(v->vram, e, ny);
                     put16(v->vram, e + 6, nx);
                     int hgt = ((c.base.sat[(link * 8 + 2) & 0x3FF] & 3) + 1) * 8;
@@ -648,7 +657,7 @@ static int move_host(const Cap &c, double alpha, uint64_t *n, uint64_t *matched,
         if (!bx && !by) continue;
         GVDPHostSat &e = s_host_work[i];
         e.y = (uint16_t)((e.y & ~0x3FF) | ((e.y - by) & 0x3FF));
-        e.x = (uint16_t)((e.x & ~0x3FF) | ((e.x - bx) & 0x3FF));
+        e.x = moved_x(e.x, bx);
         int hgt = ((c.host[i].size & 3) + 1) * 8;
         for (int k = 0; k < 2; k++) {
             int top = ((k ? e.y : c.host[i].y) & 0x1FF) - 128;
