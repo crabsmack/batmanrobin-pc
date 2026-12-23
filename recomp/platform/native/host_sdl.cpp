@@ -17,10 +17,12 @@
  * Testing (played runs, R32/R34's checks: tools/present_check.py): BR_WINDOW_SIZE=W,H the window's size
  * in place of 3x; BR_BACKBUFFER_SHOT=N,M,... with BR_DUMP_DIR: the window as presented at the Nth picture
  * drawn (after the chain and the message) as backbuffer_N.bmp, the game's picture it was drawn from as
- * frame_N.bmp, and the run quits after the last; BR_HOTKEY_TEST also takes F4 and F8.
+ * frame_N.bmp, and the run quits after the last; BR_HOTKEY_TEST also takes F4 and F8. Pictures slow to
+ * show (s_slow; tools/slowdraw_check.py): BR_DRAW_SLOW_TEST=MS[,N], BR_NO_PICTURE_SKIP=1.
  * The front door (runner.cpp): message boxes (host_message; BR_NO_MESSAGEBOX=1 or --no-messagebox
  * print them instead, as does any headless run), the ROM picker, the console a double-click opened.
  * BR_PAD_SELFTEST=1: the controllers' slots checked with SDL's virtual controllers, headless.
+ * BR_TOUCH_SELFTEST=1: the on-screen buttons (touch.cpp) checked with fingers of its own, headless.
  *
  * Adapted from the X-Men 2 port's platform/native/host_sdl.cpp (the same kit).
  */
@@ -51,6 +53,7 @@ extern "C" {
 #include "osd_font.h"
 #include "shader.h"
 #include "sound2.h"
+#include "touch.h"
 #include "rewind.h"
 
 #ifdef _WIN32
@@ -324,6 +327,7 @@ static void android_app_event(const SDL_Event &e)
         if (!lost) s_hidden = true;
         if (!s_away) {
             s_away = true;
+            touch_release();
             if (s_audio) audio_fade_out();
             crash_log_save();
         }
@@ -343,6 +347,7 @@ static void android_app_event(const SDL_Event &e)
 static int make_renderer(void)
 {
     shader_close();   /* its objects are the old device's */
+    touch_draw_reset();
     if (s_osd_tex) { SDL_DestroyTexture(s_osd_tex); s_osd_tex = nullptr; }
     if (s_pre) { SDL_DestroyTexture(s_pre); s_pre = nullptr; s_pre_w = s_pre_h = 0; }
     if (s_tex) { SDL_DestroyTexture(s_tex); s_tex = nullptr; }
@@ -451,6 +456,7 @@ int host_open(const char *title)
     android_frame_rate();
 #endif
     controls_devices_init();   /* settings.ini's [playerN], then every controller plugged in */
+    touch_load();
     audio_mixer_init();
     s_audio = audio_init((int)GENESIS_PSG_SAMPLE_RATE_NTSC) == 0;
     if (s_audio) audio_set_playback_enabled(1);
@@ -542,7 +548,7 @@ static void level_skip_event(const SDL_Event &e)
 
 void host_level_skip(uint16_t *pad1)   /* runner.cpp: this frame's press of the code, while it runs */
 {
-    if (s_skip_at < 0 || (rewind_on() && controls_rewind_held())) return;   /* waits while a rewind is held */
+    if (s_skip_at < 0 || (rewind_on() && (controls_rewind_held() || touch_rewind_held()))) return;   /* waits while a rewind is held */
     uint16_t &pad = *pad1;
     int t = s_skip_at++;
     for (const SkipStep &k : k_skip) {
@@ -573,9 +579,8 @@ static bool s_menu_want;
 static bool menu_event(const SDL_Event &e)
 {
     if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_AC_BACK) return !e.key.repeat;
-    if (e.type == SDL_FINGERDOWN) {   /* a touch: only where there is no controller to press Back on */
-        return !controls_player_pad(0);
-    }
+    /* a touch: only where there is neither a controller to press Back on nor the on-screen buttons' own */
+    if (e.type == SDL_FINGERDOWN) return !controls_player_pad(0) && g_touch.show == TOUCH_OFF;
     if (e.type != SDL_CONTROLLERBUTTONDOWN || e.cbutton.button != SDL_CONTROLLER_BUTTON_BACK) return false;
     for (int p = 0; p < CTL_PLAYERS; p++)
         for (int b = 0; b < CB_COUNT; b++)
@@ -594,6 +599,7 @@ void host_input(uint16_t pads[2])
     for (;;) {
         if (!SDL_PollEvent(&e)) {
             if (!android_held()) {
+                if (touch_take_menu()) s_menu_want = true;
                 if (!s_menu_want) break;
                 s_menu_want = false;
                 menu_open();
@@ -644,10 +650,15 @@ void host_input(uint16_t pads[2])
 #endif
         level_skip_event(e);   /* testing only (BR_LEVEL_SKIP) */
         pad_event(e);
+        touch_event(e);
     }
+    touch_update();
     pads[0] = controls_mask(0);
     pads[1] = controls_mask(1);
-    if (rewind_on()) rewind_key_held(controls_rewind_held());
+    /* the on-screen buttons are player 1's; a direction held on a controller or keyboard goes before theirs */
+    const uint16_t ways = GPAD_UP | GPAD_DOWN | GPAD_LEFT | GPAD_RIGHT, touched = touch_mask();
+    pads[0] |= pads[0] & ways ? touched & ~ways : touched;
+    if (rewind_on()) rewind_key_held(controls_rewind_held() || touch_rewind_held());
 }
 
 /* BR_PAD_SELFTEST=1: the slots with SDL's virtual game controllers, headless (no window, no ROM).
@@ -827,6 +838,190 @@ int host_pad_selftest(void)
     steps++;
     good += bad == 0;
     fprintf(stderr, "[native] pad selftest: %d of %d steps ok\n", good, steps);
+    SDL_Quit();
+    return good == steps ? 0 : 1;
+}
+
+/* BR_TOUCH_SELFTEST=1: the on-screen buttons (touch.cpp), headless: where they are on five screens at every
+   size, what fingers on them press (through host_input, as in the game), and when they show. */
+int host_touch_selftest(void)
+{
+    SDL_SetMainReady();
+    controls_sdl_hints();
+#ifdef _WIN32
+    _putenv_s("BR_TOUCH", "1");
+#else
+    setenv("BR_TOUCH", "1", 1);
+#endif
+    if (SDL_Init(SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0) {
+        fprintf(stderr, "[native] touch selftest: SDL: %s\n", SDL_GetError());
+        return 2;
+    }
+    controls_load();
+    for (int p = 0; p < CTL_PLAYERS; p++) controls_defaults(p);   /* not this folder's settings.ini */
+    touch_load();
+    g_touch = TouchSettings();
+    int steps = 0, good = 0;
+    auto check = [&](const std::string &what, bool ok) {
+        steps++;
+        good += ok;
+        fprintf(stderr, "[native] touch selftest: %s %s\n", what.c_str(), ok ? "ok" : "WRONG");
+    };
+    struct Screen { const char *name; int w, h; float dpi; };
+    static const Screen screens[] = {{"a 20:9 phone", 2424, 1080, 420}, {"a 16:9 handheld", 1920, 1080, 370}, {"a small 16:9 one", 1280, 720, 0},
+                                     {"a 4:3 one", 1280, 960, 320}, {"a tablet", 2560, 1600, 280}};
+    for (const Screen &sc : screens) {
+        bool on_screen = true, apart = true;
+        for (int size = TOUCH_SIZE_MIN; size <= TOUCH_SIZE_MAX; size += 10) {
+            g_touch.size = size;
+            touch_layout(sc.w, sc.h, sc.dpi);
+            float x[TS_COUNT], y[TS_COUNT], rx[TS_COUNT], ry[TS_COUNT];
+            for (int i = 0; i < TS_COUNT; i++) {
+                touch_spot(i, &x[i], &y[i], &rx[i], &ry[i]);
+                on_screen &= x[i] - rx[i] >= 0 && y[i] - ry[i] >= 0 && x[i] + rx[i] <= sc.w && y[i] + ry[i] <= sc.h;
+            }
+            for (int i = 0; i < TS_COUNT; i++)
+                for (int j = 0; j < i; j++) {
+                    bool round = i <= TS_C && j <= TS_C;   /* two circles; else their boxes */
+                    apart &= round ? hypotf(x[i] - x[j], y[i] - y[j]) >= rx[i] + rx[j]
+                                   : fabsf(x[i] - x[j]) >= rx[i] + rx[j] || fabsf(y[i] - y[j]) >= ry[i] + ry[j];
+                }
+        }
+        check(std::string(sc.name) + ": every button on the screen", on_screen);
+        check(std::string(sc.name) + ": no two overlap", apart);
+    }
+    g_touch.size = 100;
+    const int W = 2424, H = 1080;
+    touch_layout(W, H, 420);
+    auto at = [&](int spot, float dx, float dy, float *px, float *py) {   /* dx, dy in the spot's half sizes */
+        float x, y, rx, ry;
+        touch_spot(spot, &x, &y, &rx, &ry);
+        *px = x + dx * rx;
+        *py = y + dy * ry;
+    };
+    auto finger = [&](Uint32 type, int id, float x, float y) {
+        SDL_Event e;
+        SDL_zero(e);
+        e.type = type;
+        e.tfinger.touchId = 1;
+        e.tfinger.fingerId = id;
+        e.tfinger.x = x / W;
+        e.tfinger.y = y / H;
+        SDL_PushEvent(&e);
+    };
+    auto on = [&](Uint32 type, int id, int spot, float dx = 0, float dy = 0) {
+        float x, y;
+        at(spot, dx, dy, &x, &y);
+        finger(type, id, x, y);
+    };
+    auto pads = [&](const char *what, uint16_t w0) {
+        uint16_t p[2];
+        host_input(p);
+        char t[160];
+        snprintf(t, sizeof t, "%s: pads %04x %04x (want %04x 0000)", what, p[0], p[1], w0);
+        check(t, p[0] == w0 && p[1] == 0);
+    };
+    pads("no finger", 0);
+    const float d = 0.7f;
+    struct Dir { const char *name; float x, y; uint16_t bits; };
+    static const Dir dirs[] = {{"right", 1, 0, GPAD_RIGHT}, {"down right", 0.7f, 0.7f, GPAD_DOWN | GPAD_RIGHT}, {"down", 0, 1, GPAD_DOWN},
+                               {"down left", -0.7f, 0.7f, GPAD_DOWN | GPAD_LEFT}, {"left", -1, 0, GPAD_LEFT}, {"up left", -0.7f, -0.7f, GPAD_UP | GPAD_LEFT},
+                               {"up", 0, -1, GPAD_UP}, {"up right", 0.7f, -0.7f, GPAD_UP | GPAD_RIGHT}};
+    on(SDL_FINGERDOWN, 1, TS_PAD);
+    pads("the D-pad's middle", 0);
+    for (const Dir &q : dirs) {
+        on(SDL_FINGERMOTION, 1, TS_PAD, q.x * d, q.y * d);
+        pads(q.name, q.bits);
+    }
+    finger(SDL_FINGERMOTION, 1, W * 0.45f, H - 21 * H / 68.0f);
+    pads("the thumb slid far off to the right: still right", GPAD_RIGHT);
+    on(SDL_FINGERDOWN, 2, TS_A);
+    pads("... and A with another", GPAD_RIGHT | GPAD_A);
+    float ax, ay, bx, by, r;
+    touch_spot(TS_A, &ax, &ay, &r, &r);
+    touch_spot(TS_B, &bx, &by, &r, &r);
+    finger(SDL_FINGERMOTION, 2, (ax + bx) / 2, (ay + by) / 2);
+    pads("... between A and B: both", GPAD_RIGHT | GPAD_A | GPAD_B);
+    on(SDL_FINGERMOTION, 2, TS_B);
+    pads("... slid onto B", GPAD_RIGHT | GPAD_B);
+    on(SDL_FINGERDOWN, 3, TS_C);
+    pads("... and C with a third", GPAD_RIGHT | GPAD_B | GPAD_C);
+    on(SDL_FINGERUP, 1, TS_PAD);
+    on(SDL_FINGERUP, 2, TS_B);
+    on(SDL_FINGERUP, 3, TS_C);
+    pads("all let go", 0);
+    on(SDL_FINGERDOWN, 1, TS_B);
+    on(SDL_FINGERUP, 1, TS_B);
+    pads("a tap within one poll", GPAD_B);
+    pads("... counts once", 0);
+    on(SDL_FINGERDOWN, 1, TS_PAD, -d, 0);
+    on(SDL_FINGERUP, 1, TS_PAD, -d, 0);
+    on(SDL_FINGERDOWN, 1, TS_PAD, d, 0);
+    pads("left tapped and right held within one poll: never both", GPAD_RIGHT);
+    on(SDL_FINGERUP, 1, TS_PAD);
+    on(SDL_FINGERDOWN, 1, TS_START);
+    pads("Start", GPAD_START);
+    on(SDL_FINGERUP, 1, TS_START);
+    pads("... let go", 0);
+#ifndef __ANDROID__   /* there the menu opens */
+    check("the menu's button not pressed yet", !touch_take_menu());
+    on(SDL_FINGERDOWN, 1, TS_MENU);
+    pads("the menu's button: no game button", 0);
+    check("... and the menu asked for once", touch_take_menu() && !touch_take_menu());
+    on(SDL_FINGERUP, 1, TS_MENU);
+#endif
+    check("shown with no controller", touch_shown());
+    on(SDL_FINGERDOWN, 1, TS_B);
+    pads("B held", GPAD_B);
+    int a = virtual_pad();
+    if (a < 0) { fprintf(stderr, "[native] touch selftest: no virtual controller: %s\n", SDL_GetError()); return 2; }
+    pads("a controller connected: B let go", 0);
+    check("... and hidden", !touch_shown());
+    on(SDL_FINGERUP, 1, TS_B);
+    on(SDL_FINGERDOWN, 1, TS_B);
+    pads("... a touch presses nothing", 0);
+    on(SDL_FINGERUP, 1, TS_B);
+    g_touch.show = TOUCH_ON;
+    check("always: shown with a controller", touch_shown());
+    if (SDL_Joystick *j = joy_of(a)) {
+        SDL_JoystickSetVirtualButton(j, SDL_CONTROLLER_BUTTON_DPAD_LEFT, 1);
+        pads("... whose D-pad moves", GPAD_LEFT);
+        on(SDL_FINGERDOWN, 1, TS_PAD, d, 0);
+        on(SDL_FINGERDOWN, 2, TS_C);
+        pads("... before the screen's, which adds its C", GPAD_LEFT | GPAD_C);
+        on(SDL_FINGERUP, 1, TS_PAD);
+        on(SDL_FINGERUP, 2, TS_C);
+        SDL_JoystickSetVirtualButton(j, SDL_CONTROLLER_BUTTON_DPAD_LEFT, 0);
+        pads("... let go", 0);
+    }
+    g_touch.show = TOUCH_AUTO;
+    g_controls[0].device = "none";
+    controls_reassign();
+    check("the controller given to player 2: shown for player 1", touch_shown() && controls_player_pad(1));
+    g_controls[0].device = "auto";
+    controls_reassign();
+    check("... and back: hidden", !touch_shown());
+    unplug(a);
+    pads("the controller gone", 0);
+    check("... shown again", touch_shown());
+    g_touch.show = TOUCH_OFF;
+    check("never: hidden with no controller", !touch_shown());
+    g_touch.show = TOUCH_AUTO;
+    SDL_Event k;
+    SDL_zero(k);
+    k.type = SDL_KEYDOWN;
+    k.key.keysym.scancode = SDL_SCANCODE_VOLUMEUP;
+    SDL_PushEvent(&k);
+    pads("a key that is no game button", 0);
+    check("... leaves them", touch_shown());
+    k.key.keysym.scancode = SDL_SCANCODE_Z;
+    SDL_PushEvent(&k);
+    pads("a game key on a keyboard", 0);
+    check("... hides them", !touch_shown());
+    on(SDL_FINGERDOWN, 1, TS_B);
+    pads("the next touch presses nothing", 0);
+    check("... and shows them", touch_shown());
+    fprintf(stderr, "[native] touch selftest: %d of %d steps ok\n", good, steps);
     SDL_Quit();
     return good == steps ? 0 : 1;
 }
@@ -1192,10 +1387,124 @@ static bool backbuffer_shot(const uint32_t *fb, int stride, int w, int h, int ww
     return draws >= last;
 }
 
-/* The picture into the window (R32's scaling, R34's shader preset), the hotkeys' message over it */
+static bool s_touch_ui = true;   /* the on-screen buttons over it (not on the waiting screen) */
 static SDL_Rect s_shown_src, s_shown_dst;   /* the last picture: s_tex's part and where it went (the Android menu) */
 
+/* Drawing slower than the game: a present that blocks (vsync forced in the graphics driver with several
+   pictures a frame, a display that takes few of them) or a renderer without a graphics card held the
+   whole game back to its rate, because every picture was drawn however late it was. When drawing has
+   kept the game behind for two one-second windows running, pictures already late are left out and the
+   game keeps its speed, at least one picture every 100 ms. One hitch is not that: the game then waits it
+   out, as before. Every picture is drawn again after 5 s with none left out.
+   Testing: BR_DRAW_SLOW_TEST=MS makes each picture take MS longer (MS,N: only the Nth);
+   BR_NO_PICTURE_SKIP=1 turns this off (the control). */
+static struct {
+    uint64_t t0, until, ended;          /* the window's start; on until; when the last picture was drawn */
+    double content, drawing, blocked;   /* ticks: game time shown and time drawing in the window; drawing since on time */
+    int behind;                         /* windows in a row that drawing held back */
+    unsigned skipped;                   /* pictures left out in the window */
+    bool on;
+} s_slow;
+
+static struct {                         /* the whole run's, for the exit's pace line */
+    uint64_t first, last, pictures, skipped;
+    double content;                     /* ticks of game time shown */
+} s_pace;
+
+/* the exit's `[native] pace {...}` line: the game's time shown against the clock's (online, frames held
+   for the other seat are in the clock's only), and the pictures left out */
+void host_pace_line(void)
+{
+    double f = (double)SDL_GetPerformanceFrequency();
+    fprintf(stderr, "[native] pace {\"game_s\": %.2f, \"wall_s\": %.2f, \"pictures\": %llu, \"skipped\": %llu}\n",
+            s_pace.content / f, (double)(s_pace.last - s_pace.first) / f, (unsigned long long)s_pace.pictures,
+            (unsigned long long)s_pace.skipped);
+}
+
+static void slow_event(const char *what)
+{
+    static int said;
+    double f = (double)SDL_GetPerformanceFrequency();
+    if (said++ < 20)   /* a log, not a stream */
+        fprintf(stderr, "[native] at %.2f s, game time %.2f s: %s\n", (double)(s_pace.last - s_pace.first) / f,
+                s_pace.content / f, what);
+}
+
+static void slow_tick(double content)   /* a picture's time has come: `content` ticks of game since the last one */
+{
+    static const bool off = getenv("BR_NO_PICTURE_SKIP") != nullptr;
+    uint64_t now = SDL_GetPerformanceCounter();
+    double f = (double)SDL_GetPerformanceFrequency(), wall = (double)(now - s_slow.t0);
+    if (content < 0 || content >= f) content = 0;   /* the present clock started again (high_fps on or off) */
+    if (!s_pace.first) s_pace.first = now;
+    else s_pace.content += content;
+    s_pace.last = now;
+    s_pace.pictures++;
+    if (off) return;
+    s_slow.content += content;
+    if (s_slow.t0 && wall < f) return;
+    if (s_slow.t0) {
+        s_slow.behind = s_slow.content < 0.9 * wall && s_slow.drawing > 0.5 * wall ? s_slow.behind + 1 : 0;
+        if (s_slow.behind >= 2 || (s_slow.on && s_slow.skipped)) {
+            if (!s_slow.on) {
+                char b[128];
+                snprintf(b, sizeof b, "drawing holds the game back (%.0f%% of its time, speed %.0f%%): late pictures are left out",
+                         100 * s_slow.drawing / wall, 100 * s_slow.content / wall);
+                slow_event(b);
+            }
+            s_slow.on = true;
+            s_slow.until = now + (uint64_t)(5 * f);
+        } else if (s_slow.on && now > s_slow.until) {
+            s_slow.on = false;
+            slow_event("drawing keeps up again: every picture is drawn");
+        }
+    }
+    s_slow.t0 = now;
+    s_slow.content = s_slow.drawing = 0;
+    s_slow.skipped = 0;
+}
+
+static bool slow_skip(double late)   /* the picture is `late` ticks past its time: leave it out? */
+{
+    if (late < s_period) { s_slow.blocked = 0; return false; }
+    if (!s_slow.on || s_slow.blocked < late / 2) return false;
+    if ((double)(SDL_GetPerformanceCounter() - s_slow.ended) > 0.1 * (double)SDL_GetPerformanceFrequency()) return false;
+    s_slow.skipped++;
+    s_pace.skipped++;
+    return true;
+}
+
+/* how far a late clock moves instead of hurrying: all of it past 4 NTSC frames; while pictures are left
+   out, not the part drawing took (up to half a second), which the game makes up */
+static double slow_shift(double late)
+{
+    if (s_slow.on) late -= std::min(s_slow.blocked, 0.5 * (double)SDL_GetPerformanceFrequency());
+    return late > 4 * s_period ? late : 0;
+}
+
+static void slow_test(void)   /* testing: a present that blocks */
+{
+    static const char *spec = getenv("BR_DRAW_SLOW_TEST");
+    static long draws;
+    if (!spec) return;
+    const char *only = strchr(spec, ',');
+    draws++;
+    if (!only || draws == atol(only + 1)) SDL_Delay((Uint32)atoi(spec));
+}
+
+static void draw_inner(const uint32_t *fb, int stride, int w, int h);
+
 static void draw(const uint32_t *fb, int stride, int w, int h)
+{
+    uint64_t t0 = SDL_GetPerformanceCounter();
+    draw_inner(fb, stride, w, h);
+    s_slow.ended = SDL_GetPerformanceCounter();
+    s_slow.drawing += (double)(s_slow.ended - t0);
+    s_slow.blocked += (double)(s_slow.ended - t0);
+}
+
+/* The picture into the window (R32's scaling, R34's shader preset), the hotkeys' message over it */
+static void draw_inner(const uint32_t *fb, int stride, int w, int h)
 {
     if (!s_ren || !s_tex || w <= 0 || h <= 0) return;
     int ww, wh;
@@ -1241,12 +1550,14 @@ static void draw(const uint32_t *fb, int stride, int w, int h)
             SDL_RenderCopy(s_ren, s_tex, &src, &dst);
         }
     }
+    if (s_touch_ui) touch_draw(s_ren, false);
     bool last = backbuffer_shot(shown, shown_stride, w, h, ww, wh);
 #ifdef __ANDROID__
     /* the log's health line, every 10 s: pictures a second, and how long handing one over takes */
     static uint64_t t10 = SDL_GetPerformanceCounter(), waited = 0;
     static int pictures = 0;
     uint64_t p0 = SDL_GetPerformanceCounter();
+    slow_test();
     SDL_RenderPresent(s_ren);
     uint64_t p1 = SDL_GetPerformanceCounter();
     double f = (double)SDL_GetPerformanceFrequency();
@@ -1258,6 +1569,7 @@ static void draw(const uint32_t *fb, int stride, int w, int h)
         t10 = p1; waited = 0; pictures = 0;
     }
 #else
+    slow_test();
     SDL_RenderPresent(s_ren);
 #endif
     if (last) host_quit();
@@ -1281,6 +1593,10 @@ void host_present_clock_reset(void)
 {
     s_at_started = 0;
     s_next = SDL_GetPerformanceCounter();
+    if (s_pace.last) {   /* the time since the last picture (Android's menu, a pause) is not a slow game's */
+        s_pace.first += s_next - s_pace.last;
+        s_pace.last = s_next;
+    }
 }
 
 void host_present_at(const uint32_t *fb, int stride, int w, int h, double t_us)
@@ -1289,7 +1605,11 @@ void host_present_at(const uint32_t *fb, int stride, int w, int h, double t_us)
     double now = (double)SDL_GetPerformanceCounter();
     if (!s_at_started) { s_at_base = now - t_us * f / 1e6; s_at_started = 1; }
     double due = s_at_base + t_us * f / 1e6;
-    if (now > due + 4 * s_period) s_at_base += now - due;
+    static double last_us;
+    slow_tick((t_us - last_us) * f / 1e6);
+    last_us = t_us;
+    s_at_base += slow_shift(now - due);
+    if (slow_skip(now - due)) return;
     while ((now = (double)SDL_GetPerformanceCounter()) < due) {
         double left_ms = (due - now) * 1000.0 / f;
         pace_sleep(left_ms);
@@ -1350,16 +1670,19 @@ void host_wait_screen(const char *const *lines, int n)
                     if (k_osd_font[c - 0x20][ry] >> rx & 1) fb[(y + ry) * W + x0 + i * 8 + rx] = ink;
         }
     }
+    s_touch_ui = false;
     draw(fb, W, W, H);
+    s_touch_ui = true;
 }
 
 void host_present(const uint32_t *fb, int stride, int w, int h)
 {
-    draw(fb, stride, w, h);
-    /* pace: one NTSC frame per frame; a late frame does not try to catch up */
+    slow_tick(s_period);
+    if (!slow_skip((double)SDL_GetPerformanceCounter() - (double)s_next)) draw(fb, stride, w, h);
+    /* pace: one NTSC frame per frame; a late frame does not try to catch up (but for s_slow) */
     s_next += (uint64_t)s_period;
     uint64_t now = SDL_GetPerformanceCounter();
-    if (now > s_next + (uint64_t)(4 * s_period)) s_next = now;
+    s_next += (uint64_t)slow_shift((double)now - (double)s_next);
     while ((now = SDL_GetPerformanceCounter()) < s_next) {
         double left_ms = (double)(s_next - now) * 1000.0 / (double)SDL_GetPerformanceFrequency();
         pace_sleep(left_ms);
@@ -1368,7 +1691,8 @@ void host_present(const uint32_t *fb, int stride, int w, int h)
 
 #ifdef __ANDROID__
 /* ---- the in-game menu (Android: no F keys and no window to close) -------------------------------------
-   The controller's Back/Select, the system's Back, or a touch when there is no controller. The game stops
+   The controller's Back/Select, the system's Back, or the on-screen buttons' own (a touch anywhere when they
+   are off and there is no controller). The game stops
    under it, its sound faded out; what it changes is what the F keys change on a PC (options.cpp, rewind.cpp).
    Online the other player's game can't stop: a second press within 3 s leaves instead. */
 
@@ -1381,6 +1705,7 @@ void host_present(const uint32_t *fb, int stride, int w, int h)
 
 static void menu_open(void)
 {
+    touch_release();
     if (netplay_enabled()) {
         static uint64_t asked;
         uint64_t now = SDL_GetTicks64();
@@ -1442,6 +1767,13 @@ static void menu_open(void)
             options_toggle_widescreen();
         if (item("Frame rate: " + std::to_string(g_opt.high_fps ? g_opt.high_fps : 60), "hf")) options_toggle_high_fps();
         if (item(std::string("Scaling: ") + scal[options_scaling()], "scale")) options_toggle_scaling();
+        if (touch_available()) {
+            static const char *const show[] = {"automatic", "always", "never"};
+            if (item(std::string("On-screen buttons: ") + show[g_touch.show] + (g_touch.show != TOUCH_AUTO ? "" : touch_shown() ? " (now on)" : " (now off)"), "touch")) {
+                g_touch.show = (g_touch.show + 1) % 3;
+                touch_save();
+            }
+        }
         ImGui::Separator();
         if (item("Launcher: options, controls (ends this game)", "launcher")) pick = LAUNCHER;
         if (item("Quit", "quit")) pick = QUIT;
@@ -1469,6 +1801,7 @@ static void menu_open(void)
         SDL_Delay(20);
     }
     s_menu_want = false;
+    touch_release();
     host_present_clock_reset();
     if (!s_away && s_audio) audio_set_playback_enabled(1);   /* s_away: android_held does it */
 }

@@ -4984,17 +4984,25 @@ rcheevos/12.5`.
   the exporter's 68000 image (game/runtime/arena.cpp `dk_arena_image`, step 1 of the sync rows) at A^1,
   once per frame at the first read. $10000- (cartridge RAM) reads nothing: the cartridge has none.
 - **When:** after each frame's logic, every frame shown: runner.cpp play() after `nm_run_frame` (a
-  rewind step's frame too, before rewind keeps the state), main_np_tick's shown ticks (a rollback's
-  replay is not evaluated, as RetroArch's netplay), and the headless loop (BR_RA_FAKE only; refused with
+  rewind step's frame too, before rewind keeps the state), online the confirmed ticks (next item), and the
+  headless loop (BR_RA_FAKE only; refused with
   --branch-plan). Requests go out on threads (WinHTTP; Linux libcurl by dlopen, so the package needs
   nothing new); answers are handed to rc_client on the game's thread at the next frame. At exit up to
   3 s for unlocks in flight, then `[achievements] counters {...}`.
+- **Online, only ticks every seat has confirmed** (2026-12-22, carried from X-Men 2 through kit 0.25.0; before,
+  every tick shown, guesses included: v1.4-v1.7.2 do that). A tick can run on a guess of the other player's
+  pad, and a wrong guess could unlock for real. Each frame's RAM is kept under its tick (netplay.cpp `ach_tick`
+  before every run, live or replayed; runner.cpp main_np_tick keeps the frame), a later run of the tick replaces
+  it, and the conditions read it once the driver's digest-agreed watermark passes the tick. So an online unlock's
+  notice comes about a round trip late, and ticks never confirmed at the end are never read. No digest, seal or
+  netplay version change: the seats exchange nothing new (not run against a v1.7.2 seat). The client
+  takes four seats' pads, `s_rows` has two: `ach_tick` widens them.
 - **Quick saves and rewind** carry rc_client's serialized progress: with each slot, and with each ring
   entry as XOR runs against the next (rewind.cpp `encode_blob`), so a load or a rewind step puts the hit
   counts back with the state.
 - **On screen:** host_sdl.cpp `host_notice`, up to three lines at the bottom of the picture, queued,
   drawn at present time like the hotkey messages (never in the game's frame, screenshots or hashes).
-- **Checked** (`uv run tools/achievecheck.py`, ~4 min, 22 checks; 22/22 at this commit): a test server
+- **Checked** (`uv run tools/achievecheck.py`, 28 checks since 2026-12-22, 8.5 min then with waits for room; 22/22 on 2026-12-13): a test server
   (`BR_RA_FAKE=DIR` answers each request from DIR/<r>.json, logs them with secrets masked) and a set on
   g_SectionId ($FFF602: 0, then $1100 from runner frame 401 of the TAS, stage 1's play): the high byte
   (RA $F603, 8-bit) and the word (16-bit at $F602) unlock at 401, anchored by the exporter's own RAM dump
@@ -5011,6 +5019,14 @@ rcheevos/12.5`.
   unlocks at 401/405 and draws the notices. Linux (Ubuntu 24.04, `tools/linux_native.py`): the same
   unlock frames, and HTTPS through libcurl (`BR_HTTP_SELFTEST=https://api.github.com/`: 200, as
   `batmanrobin-pc/dev (Linux; Ubuntu 24.04.5 LTS) rcheevos/12.5`; on Windows through WinHTTP, 200).
+- **Checked online** (2026-12-22, the same tool, 28/28; Windows): the street over `bad` with a wrong guess forced
+  every 25 rows (233 and 241 of them, 310 and 385 rollbacks, 0 desyncs, 1,212 and 1,428 kept frames replaced): both
+  seats unlock at 919/919/923, read the same 5,400 confirmed frames (hash d33696e030b3848c on both) and never
+  unlock the plant (`BR_RA_NET_PLANT=1`: the pads at RA $10000; A, B, C and Start held together, on no confirmed
+  tick). The control, `BR_RA_NET_LIVE=1` (the old rule), unlocks the plant on both seats at frame 26; in a second
+  control session one seat also unlocked the ordinary 8001/8002 at 792, not 919: a real unlock on a wrong guess.
+  With achievements off, stage 2 over `mid` (2,400 frames): 0 desyncs, nothing kept. Not checked: a played
+  two-machine session signed in.
 - **The version in the User-Agent** is build.txt's beside the program ("v1.4 <commit>" -> 1.4), "dev"
   without one. The kit's package doesn't write build.txt yet (X-Men 2's own packager does); until it
   does, a package's User-Agent says `dev`. The launcher's "for PC 0.1.0" (CMake's PROJECT_VERSION,
@@ -5028,6 +5044,8 @@ program for `adb shell`). `android_host.cpp` is the bridge to `GameActivity.java
 
 - **The same game**: `tools/android_replay.py` plays recorded inputs on a phone and here and compares every sync row,
   the picture's hash and the sound's. 23 runs (about 376,000 frames) equal on a phone; later the whole TAS (130,771 frames) too.
+  A run that ends early says `"ok": false` with rc 3 on both sides (street, fuzz-01800-s1: the runner's own limit when
+  the game stops advancing): it is a difference only if game, picture or sound isn't "equal".
 - **Coming back from another app ran slow** for two reasons. The surface Android makes on return starts at swap
   interval 1, and at a 60 Hz panel rate 120 pictures/s then blocked (`SDL_GL_SetSwapInterval(0)` on return); and the
   sound bridge's search for a loop to cover a gap took 19 ms on the phone (engine 67f3b11: 0.36 ms).
@@ -5040,8 +5058,56 @@ program for `adb shell`). `android_host.cpp` is the bridge to `GameActivity.java
 - **"Launcher" in the menu is a new process** (`RestartActivity`, in a process of its own, waits for the old one to
   end): the runner's state is made once per process.
 - `dev.env` in the app's files folder: KEY=VALUE lines for the runner's environment (BR_HTTP_SELFTEST, ...).
+- **On-screen buttons** (`touch.cpp`, 2026-12-22; settings.ini `[touch]` show, size, opacity; not a game option, so
+  no replay key, digest or netplay seal knows of them). `auto` shows them while there is a touchscreen and player 1 has
+  no controller: a handheld's built-in controls are a controller to Android, so it has none; a controller connected or
+  lost in play switches at once; one given to player 2 on the Controls page leaves player 1 the screen. A game key on a
+  keyboard hides them until the next touch.
+  - **Not every "controller" is one**: Android calls a D-pad's keys a joystick, and SDL maps any with a confirm key, as
+    a TV remote's or a fingerprint sensor's. `is_pad` (controls.cpp) wants X, Y or a stick too. Shown with a virtual
+    `uinput-fpc` on the emulator: SDL offered it, `is_pad` refused it.
+  - **A thumb sliding in from the side is Android's Back**: `setSystemGestureExclusionRects` on the sides' lower 3/5
+    while they show (8 swipes, no Back; with a controller, so without the exclusion, Back at the 2nd).
+  - Sizes are millimetres where the display gives its DPI, so a tablet's are thumb-sized. On a 20:9 screen the small
+    buttons stand beside the 16:9 picture, off the HUD.
+  - `BR_TOUCH_SELFTEST=1` (any build, headless, 0.3 s): the layout on five screens at every size, fingers through
+    `host_input`, shown or hidden as controllers come and go. `BR_TOUCH=1`: a PC as if it had a touchscreen (the
+    launcher's page in a `BR_LAUNCHER_TEST` shot).
+  - Two fingers on the emulator: `sendevent` on its multi-touch device (`adb root`); `adb shell input` has only one.
 - **Release**: `tools/android_release.py VERSION` builds, scans the APK for the cartridge's bytes (with a planted
   control; SDL's 0-255 table is excused as in P5 R10) and checks the signature. An update installs only over an app
   signed with the same key.
 - **Emulator**: `adb shell uinput` with a JSON script makes a virtual Xbox controller (it needs `adb root`). Online
   against the PC build: `10.0.2.2:7000` from the emulator reaches a seat bound to 127.0.0.1:7000 here.
+
+## Drawing slower than the game (from X-Men 2's port, 2026-12-22)
+
+- **Found there** (xmen2-pc 34f6470, looking into a report of "5 to 8 fps"); the same code was here. Every
+  picture was drawn however late it was, so whatever made one picture slow slowed the whole game by the same
+  amount: a present that blocks (vsync forced in the graphics driver while `high_fps` shows several pictures
+  a frame, a display that takes few of them) or a renderer without a graphics card.
+- **The change** (host_sdl.cpp `s_slow`; presentation only: no game state, digest, option or netplay version).
+  When drawing has kept the game behind for two one-second windows running, pictures already a frame late are
+  left out until the game is on time again, at least one picture every 100 ms. One hitch (switching to
+  fullscreen, a driver's pause) still pauses the game rather than fast-forwarding it. It goes back to drawing
+  everything after 5 s without a picture left out.
+- **The log:** `[native] at T s, game time G s: drawing holds the game back (...)` when it starts (and one when
+  it ends; 20 lines at most), and at every played run's exit `[native] pace {"game_s", "wall_s", "pictures",
+  "skipped"}`: game_s well under wall_s is a slow game (online, frames held for the other seat count there too;
+  Android's menu and pauses are left out of wall_s).
+- **Measured** (`uv run tools/slowdraw_check.py`, ~1 min, no window; the control = `BR_NO_PICTURE_SKIP=1`):
+
+  | a present takes | display | control | with the first 2 s | once pictures are left out |
+  |---|---|---|---|---|
+  | as it is | 60 / 240 Hz | | 100.1% / 98.6%, 0 left out | |
+  | 40 ms | 60 Hz | 36.9% | 88.7% | 100.2% |
+  | 150 ms | 60 Hz | 10.7% | 83.3% | 99.5% |
+  | 17 ms | 240 Hz | 19.7% | 86.5% | 100.5% |
+  | 150 ms | 240 Hz | 2.7% | 82.6% | 99.9% |
+
+  One 1,000 ms hitch: 0 pictures left out, the game 980 ms behind the clock (waited out, not hurried). The
+  sync rows (RAM, VRAM, CRAM, VSRAM, Z80) of all 599 frames compared are the same with pictures left out,
+  with every one drawn and with none slow.
+
+- **Not checked:** a real blocking driver in a window, an online session with one such seat, and the Linux
+  runner beyond compiling the file (GCC, no warnings).

@@ -93,14 +93,16 @@ while the game runs and are gone when it quits (nothing is written to disk). `se
 `[rewind]`: `seconds = 60` (0-3600; 0 turns rewind off, the quick saves still work), `sound =
 reversed` or `silent`.
 
-**On Android:** made for a controller, built in (handhelds) or connected; there are no on-screen game
-buttons. The launcher and the menu also work by touch. Choose your dump once with the system's file picker
-(zipped is fine): the app checks it and keeps a copy in its own folder. **Back or Select** opens a menu
-with quick saves, the aspect ratio, the frame rate, scaling, the launcher and Quit (without a controller,
-touch the picture). Leaving the app pauses the game; an online game goes on without you. In the launcher, L and
-R turn the pages and Start plays; **Share the log...** on the Play page sends the last game's log to an app you
-choose. Shader presets and the shared-folder connection are not in the Android version. Uninstalling the app
-removes its settings and its copy of the dump.
+**On Android:** play with a controller, built in (handhelds) or connected, or with on-screen buttons.
+They show by themselves while player 1 has no controller and go when one is connected; the Controls tab
+sets them to always or never, with their size and opacity. The launcher and the menu also work by touch.
+Choose your dump once with the system's file picker (zipped is fine): the app checks it and keeps a copy
+in its own folder. **Back or Select** opens a menu with quick saves, the aspect ratio, the frame rate,
+scaling, the launcher and Quit (without a controller, the button at the top left). Leaving the app pauses
+the game; an online game goes on without you. In the launcher, L and R turn the pages and Start plays;
+**Share the log...** on the Play page sends the last game's log to an app you choose. Shader presets and
+the shared-folder connection are not in the Android version. Uninstalling the app removes its settings
+and its copy of the dump.
 
 **Achievements:** the game's [RetroAchievements](https://retroachievements.org/game/168) set, the one
 made for the Mega Drive cartridge, unlocks as you play, in **casual mode** (RetroAchievements'

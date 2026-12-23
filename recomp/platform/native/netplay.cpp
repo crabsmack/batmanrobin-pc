@@ -32,6 +32,7 @@
 #ifdef __ANDROID__
 #include "android_host.h"
 #endif
+#include "achievements.h"
 #include "host_sdl.h"
 #include "native_machine.h"
 #include "netplay.h"
@@ -334,9 +335,18 @@ static void h_publish(void *ctx, uint32_t tick, const RNetRbFrame *rows, int slo
     for (int i = 0; i < slots && i < 2; i++) s_rows[i] = (uint16_t)(rows[i].buttons & NP_PAD_MASK);
 }
 
+/* RetroAchievements (achievements.cpp): a run of `tick`, live or replayed, begins with these pads; what an
+   earlier run of it kept for the conditions goes */
+static void ach_tick(uint32_t tick)
+{
+    const uint16_t rows[4] = { s_rows[0], s_rows[1], 0, 0 };   /* the client takes four seats */
+    achievements_net_tick(tick, rows);
+}
+
 static int h_run_tick(void *ctx, uint32_t tick)
 {
-    (void)ctx; (void)tick;
+    (void)ctx;
+    ach_tick(tick);
     double t0 = now_us();
     main_np_tick(s_rows, 1);
     double us = now_us() - t0;
@@ -525,6 +535,14 @@ static void np_bye(void)
     if (s_session) (void)rnet_session_send_bye(s_session);
 }
 
+/* at exit: what the session confirmed by then goes to the conditions (its unlocks are sent by
+   achievements.cpp's own exit hook, registered earlier, so run after this one); never the ticks past it */
+static void np_ach_end(void)
+{
+    if (s_drv) achievements_net_confirmed(rnet_rb_driver_confirmed_through(s_drv) + 1);
+    achievements_net_end();
+}
+
 void netplay_run(uint64_t frames)
 {
     s_played = frames == 0;
@@ -606,6 +624,8 @@ void netplay_run(uint64_t frames)
     host.request_return_to_lobby = h_return_to_lobby;
     host.now_ms = h_now_ms;
     if (!rnet_rb_driver_start(s_drv, &cfg, &host)) np_fail("the rollback driver didn't start");
+    achievements_net_begin();   /* signed in: the conditions on confirmed ticks only (achievements.cpp) */
+    atexit(np_ach_end);
 
     /* Pacing (X-Men 2's, measured there: late frames 986 -> ~2): live frames on the NTSC clock. The
        harness's seat waits for a frame's time, then asks the scheduler for it; a played seat waits in its
@@ -635,6 +655,7 @@ void netplay_run(uint64_t frames)
                 if (paced_here) next += hold;
                 else main_np_slip(hold);
             }
+            ach_tick(rnet_rb_driver_sim_tick(s_drv));   /* the live run of the tick */
             main_np_tick(s_rows, 0);
             rnet_rb_driver_finish_frame(s_drv);
             uint64_t tick = rnet_rb_driver_sim_tick(s_drv);
@@ -664,6 +685,8 @@ void netplay_run(uint64_t frames)
                 }
             }
         }
+        /* the ticks every seat has confirmed (their digests agreed): their frames to the conditions */
+        achievements_net_confirmed(rnet_rb_driver_confirmed_through(s_drv) + 1);
         /* played: the other player left (its window closed: a bye) or went silent for 10 s; the session ends
            with a message (the harness's seats drain together instead, below) */
         if (!frames && (rnet_session_peer_gone(s_session, 1 - N.seat) || rnet_session_peer_disconnected(s_session, 10000))) {

@@ -153,6 +153,17 @@ int slot_of(SDL_GameController *c)
     return -1;
 }
 
+#ifdef __ANDROID__
+/* Android calls anything with a D-pad a joystick, and SDL gives one with a confirm key a controller's mapping:
+   a TV's remote, a fingerprint sensor that takes swipes. No player's: it would hide the on-screen buttons too. */
+bool is_pad(SDL_GameController *c)
+{
+    return SDL_GameControllerHasButton(c, SDL_CONTROLLER_BUTTON_A) &&
+           (SDL_GameControllerHasButton(c, SDL_CONTROLLER_BUTTON_X) || SDL_GameControllerHasButton(c, SDL_CONTROLLER_BUTTON_Y) ||
+            SDL_GameControllerHasAxis(c, SDL_CONTROLLER_AXIS_LEFTX));
+}
+#endif
+
 /* SDL2 also sends SDL_CONTROLLERDEVICEADDED for the controllers present at SDL_Init, which the scan has
    opened already: opening one again gives the same handle, so a controller is taken only once (v1.0.0
    on Linux: one pad was players 1 and 2). */
@@ -164,6 +175,13 @@ std::string pad_add(int index)
         if (pad_id(c) == id) return "";
     SDL_GameController *c = SDL_GameControllerOpen(index);
     if (!c) return "";
+#ifdef __ANDROID__
+    if (!is_pad(c)) {
+        fprintf(stderr, "[native] %s (instance %d): not a game controller\n", pad_name(c).c_str(), (int)id);
+        SDL_GameControllerClose(c);
+        return "";
+    }
+#endif
     s_open.push_back(c);
     int p = assign(c);
     if (p >= 0) fprintf(stderr, "[native] controller %d: %s (instance %d)\n", p + 1, pad_name(c).c_str(), (int)id);

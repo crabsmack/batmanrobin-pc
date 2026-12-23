@@ -18,8 +18,20 @@ void achievements_rom(const uint8_t *rom, size_t n);
    signed in or `enabled = 0`; headless runs only with BR_RA_FAKE (the test server) */
 void achievements_init(bool played);
 bool achievements_on(void);
-/* every frame shown, after the frame's logic (not a rollback's replay): the conditions read its RAM */
+/* every frame shown, after the frame's logic (not a rollback's replay): the conditions read its RAM.
+   Online, after achievements_net_begin, the frame's RAM is kept under its tick and read once every seat
+   has confirmed that tick */
 void achievements_frame(uint64_t frame);
+/* Online (netplay.cpp; nothing unless signed in). The conditions see only the timeline every seat has
+   confirmed: begin, once the session is up; replay_frame, after the logic of a rollback's replayed frame
+   (kept like a shown one); net_tick, before each run of a tick (live or replayed), with the pads it runs
+   with: a later run of a tick replaces what was kept from it on; net_confirmed, when every tick before
+   `through` is confirmed: their frames are read, in order; net_end, at exit: the summary line */
+void achievements_net_begin(void);
+void achievements_replay_frame(uint64_t frame);
+void achievements_net_tick(uint32_t tick, const uint16_t rows[4]);
+void achievements_net_confirmed(uint32_t through);
+void achievements_net_end(void);
 /* rewind.cpp: the conditions' progress with a quick save or a rewind frame, and back (empty: none) */
 void achievements_progress(std::vector<uint8_t> &out);
 void achievements_restore(const std::vector<uint8_t> &in);
