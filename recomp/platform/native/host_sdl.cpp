@@ -17,7 +17,8 @@
  * Testing (played runs, R32/R34's checks: tools/present_check.py): BR_WINDOW_SIZE=W,H the window's size
  * in place of 3x; BR_BACKBUFFER_SHOT=N,M,... with BR_DUMP_DIR: the window as presented at the Nth picture
  * drawn (after the chain and the message) as backbuffer_N.bmp, the game's picture it was drawn from as
- * frame_N.bmp, and the run quits after the last; BR_HOTKEY_TEST also takes F4 and F8.
+ * frame_N.bmp, and the run quits after the last; BR_HOTKEY_TEST also takes F4 and F8. Pictures slow to
+ * show (s_slow; tools/slowdraw_check.py): BR_DRAW_SLOW_TEST=MS[,N], BR_NO_PICTURE_SKIP=1.
  * The front door (runner.cpp): message boxes (host_message; BR_NO_MESSAGEBOX=1 or --no-messagebox
  * print them instead, as does any headless run), the ROM picker, the console a double-click opened.
  * BR_PAD_SELFTEST=1: the controllers' slots checked with SDL's virtual controllers, headless.
@@ -1376,11 +1377,124 @@ static bool backbuffer_shot(const uint32_t *fb, int stride, int w, int h, int ww
     return draws >= last;
 }
 
-/* The picture into the window (R32's scaling, R34's shader preset), the hotkeys' message over it */
 static bool s_touch_ui = true;   /* the on-screen buttons over it (not on the waiting screen) */
 static SDL_Rect s_shown_src, s_shown_dst;   /* the last picture: s_tex's part and where it went (the Android menu) */
 
+/* Drawing slower than the game: a present that blocks (vsync forced in the graphics driver with several
+   pictures a frame, a display that takes few of them) or a renderer without a graphics card held the
+   whole game back to its rate, because every picture was drawn however late it was. When drawing has
+   kept the game behind for two one-second windows running, pictures already late are left out and the
+   game keeps its speed, at least one picture every 100 ms. One hitch is not that: the game then waits it
+   out, as before. Every picture is drawn again after 5 s with none left out.
+   Testing: BR_DRAW_SLOW_TEST=MS makes each picture take MS longer (MS,N: only the Nth);
+   BR_NO_PICTURE_SKIP=1 turns this off (the control). */
+static struct {
+    uint64_t t0, until, ended;          /* the window's start; on until; when the last picture was drawn */
+    double content, drawing, blocked;   /* ticks: game time shown and time drawing in the window; drawing since on time */
+    int behind;                         /* windows in a row that drawing held back */
+    unsigned skipped;                   /* pictures left out in the window */
+    bool on;
+} s_slow;
+
+static struct {                         /* the whole run's, for the exit's pace line */
+    uint64_t first, last, pictures, skipped;
+    double content;                     /* ticks of game time shown */
+} s_pace;
+
+/* the exit's `[native] pace {...}` line: the game's time shown against the clock's (online, frames held
+   for the other seat are in the clock's only), and the pictures left out */
+void host_pace_line(void)
+{
+    double f = (double)SDL_GetPerformanceFrequency();
+    fprintf(stderr, "[native] pace {\"game_s\": %.2f, \"wall_s\": %.2f, \"pictures\": %llu, \"skipped\": %llu}\n",
+            s_pace.content / f, (double)(s_pace.last - s_pace.first) / f, (unsigned long long)s_pace.pictures,
+            (unsigned long long)s_pace.skipped);
+}
+
+static void slow_event(const char *what)
+{
+    static int said;
+    double f = (double)SDL_GetPerformanceFrequency();
+    if (said++ < 20)   /* a log, not a stream */
+        fprintf(stderr, "[native] at %.2f s, game time %.2f s: %s\n", (double)(s_pace.last - s_pace.first) / f,
+                s_pace.content / f, what);
+}
+
+static void slow_tick(double content)   /* a picture's time has come: `content` ticks of game since the last one */
+{
+    static const bool off = getenv("BR_NO_PICTURE_SKIP") != nullptr;
+    uint64_t now = SDL_GetPerformanceCounter();
+    double f = (double)SDL_GetPerformanceFrequency(), wall = (double)(now - s_slow.t0);
+    if (content < 0 || content >= f) content = 0;   /* the present clock started again (high_fps on or off) */
+    if (!s_pace.first) s_pace.first = now;
+    else s_pace.content += content;
+    s_pace.last = now;
+    s_pace.pictures++;
+    if (off) return;
+    s_slow.content += content;
+    if (s_slow.t0 && wall < f) return;
+    if (s_slow.t0) {
+        s_slow.behind = s_slow.content < 0.9 * wall && s_slow.drawing > 0.5 * wall ? s_slow.behind + 1 : 0;
+        if (s_slow.behind >= 2 || (s_slow.on && s_slow.skipped)) {
+            if (!s_slow.on) {
+                char b[128];
+                snprintf(b, sizeof b, "drawing holds the game back (%.0f%% of its time, speed %.0f%%): late pictures are left out",
+                         100 * s_slow.drawing / wall, 100 * s_slow.content / wall);
+                slow_event(b);
+            }
+            s_slow.on = true;
+            s_slow.until = now + (uint64_t)(5 * f);
+        } else if (s_slow.on && now > s_slow.until) {
+            s_slow.on = false;
+            slow_event("drawing keeps up again: every picture is drawn");
+        }
+    }
+    s_slow.t0 = now;
+    s_slow.content = s_slow.drawing = 0;
+    s_slow.skipped = 0;
+}
+
+static bool slow_skip(double late)   /* the picture is `late` ticks past its time: leave it out? */
+{
+    if (late < s_period) { s_slow.blocked = 0; return false; }
+    if (!s_slow.on || s_slow.blocked < late / 2) return false;
+    if ((double)(SDL_GetPerformanceCounter() - s_slow.ended) > 0.1 * (double)SDL_GetPerformanceFrequency()) return false;
+    s_slow.skipped++;
+    s_pace.skipped++;
+    return true;
+}
+
+/* how far a late clock moves instead of hurrying: all of it past 4 NTSC frames; while pictures are left
+   out, not the part drawing took (up to half a second), which the game makes up */
+static double slow_shift(double late)
+{
+    if (s_slow.on) late -= std::min(s_slow.blocked, 0.5 * (double)SDL_GetPerformanceFrequency());
+    return late > 4 * s_period ? late : 0;
+}
+
+static void slow_test(void)   /* testing: a present that blocks */
+{
+    static const char *spec = getenv("BR_DRAW_SLOW_TEST");
+    static long draws;
+    if (!spec) return;
+    const char *only = strchr(spec, ',');
+    draws++;
+    if (!only || draws == atol(only + 1)) SDL_Delay((Uint32)atoi(spec));
+}
+
+static void draw_inner(const uint32_t *fb, int stride, int w, int h);
+
 static void draw(const uint32_t *fb, int stride, int w, int h)
+{
+    uint64_t t0 = SDL_GetPerformanceCounter();
+    draw_inner(fb, stride, w, h);
+    s_slow.ended = SDL_GetPerformanceCounter();
+    s_slow.drawing += (double)(s_slow.ended - t0);
+    s_slow.blocked += (double)(s_slow.ended - t0);
+}
+
+/* The picture into the window (R32's scaling, R34's shader preset), the hotkeys' message over it */
+static void draw_inner(const uint32_t *fb, int stride, int w, int h)
 {
     if (!s_ren || !s_tex || w <= 0 || h <= 0) return;
     int ww, wh;
@@ -1433,6 +1547,7 @@ static void draw(const uint32_t *fb, int stride, int w, int h)
     static uint64_t t10 = SDL_GetPerformanceCounter(), waited = 0;
     static int pictures = 0;
     uint64_t p0 = SDL_GetPerformanceCounter();
+    slow_test();
     SDL_RenderPresent(s_ren);
     uint64_t p1 = SDL_GetPerformanceCounter();
     double f = (double)SDL_GetPerformanceFrequency();
@@ -1444,6 +1559,7 @@ static void draw(const uint32_t *fb, int stride, int w, int h)
         t10 = p1; waited = 0; pictures = 0;
     }
 #else
+    slow_test();
     SDL_RenderPresent(s_ren);
 #endif
     if (last) host_quit();
@@ -1467,6 +1583,10 @@ void host_present_clock_reset(void)
 {
     s_at_started = 0;
     s_next = SDL_GetPerformanceCounter();
+    if (s_pace.last) {   /* the time since the last picture (Android's menu, a pause) is not a slow game's */
+        s_pace.first += s_next - s_pace.last;
+        s_pace.last = s_next;
+    }
 }
 
 void host_present_at(const uint32_t *fb, int stride, int w, int h, double t_us)
@@ -1475,7 +1595,11 @@ void host_present_at(const uint32_t *fb, int stride, int w, int h, double t_us)
     double now = (double)SDL_GetPerformanceCounter();
     if (!s_at_started) { s_at_base = now - t_us * f / 1e6; s_at_started = 1; }
     double due = s_at_base + t_us * f / 1e6;
-    if (now > due + 4 * s_period) s_at_base += now - due;
+    static double last_us;
+    slow_tick((t_us - last_us) * f / 1e6);
+    last_us = t_us;
+    s_at_base += slow_shift(now - due);
+    if (slow_skip(now - due)) return;
     while ((now = (double)SDL_GetPerformanceCounter()) < due) {
         double left_ms = (due - now) * 1000.0 / f;
         pace_sleep(left_ms);
@@ -1543,11 +1667,12 @@ void host_wait_screen(const char *const *lines, int n)
 
 void host_present(const uint32_t *fb, int stride, int w, int h)
 {
-    draw(fb, stride, w, h);
-    /* pace: one NTSC frame per frame; a late frame does not try to catch up */
+    slow_tick(s_period);
+    if (!slow_skip((double)SDL_GetPerformanceCounter() - (double)s_next)) draw(fb, stride, w, h);
+    /* pace: one NTSC frame per frame; a late frame does not try to catch up (but for s_slow) */
     s_next += (uint64_t)s_period;
     uint64_t now = SDL_GetPerformanceCounter();
-    if (now > s_next + (uint64_t)(4 * s_period)) s_next = now;
+    s_next += (uint64_t)slow_shift((double)now - (double)s_next);
     while ((now = SDL_GetPerformanceCounter()) < s_next) {
         double left_ms = (double)(s_next - now) * 1000.0 / (double)SDL_GetPerformanceFrequency();
         pace_sleep(left_ms);

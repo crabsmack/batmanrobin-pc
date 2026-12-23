@@ -15,6 +15,7 @@ void host_present(const uint32_t *fb, int stride, int w, int h);   /* the pictur
 /* high_fps (phase 6 R3): the picture at its time on the present clock (us from the clock's start,
    the first call); a frame more than 4 NTSC frames late moves the clock instead of hurrying */
 void host_present_at(const uint32_t *fb, int stride, int w, int h, double t_us);
+void host_pace_line(void);   /* the exit's `[native] pace {...}`: game time against the clock, pictures left out */
 void host_present_clock_reset(void);   /* high_fps turned on or off: both clocks start again from now */
 void host_osd(const char *text);       /* a hotkey's message on the picture for 2 s (up to 47 characters) */
 /* a notice of up to 3 lines at the bottom of the picture for ms (achievements.cpp's unlocks); queued

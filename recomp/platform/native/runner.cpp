@@ -1187,6 +1187,7 @@ static void report_played(void)
 {
     fprintf(stderr, "[dkit] options %s\n", options_effective_json().c_str());
     fprintf(stderr, "[dkit] enhance %s\n", enhance_line().c_str());
+    host_pace_line();
     fflush(stderr);
 }
 
@@ -1261,12 +1262,12 @@ void main_np_tick(const uint16_t pads[2], int replay)
         host_audio_quiet();   /* headless: the chips run and their buffers drain as a played seat's, nothing heard */
     }
     if (!replay) {
-        achievements_frame(nm_frame_no());   /* a tick shown (a rollback's replay is not): its conditions */
+        achievements_frame(nm_frame_no());   /* kept under its tick; the conditions read it once confirmed */
         fb = nm_framebuffer(&stride, &w, &h);
         capture_frame(fb, stride, w, h);   /* BR_CAPTURE (capture.cpp) */
         if (s_played_run) show(s_np_shown, fb, stride, w, h);
         else hf_frame_done();
-    }
+    } else achievements_replay_frame(nm_frame_no());   /* a replayed tick's frame, kept like a shown one's */
     if (s_digest) digest_row(tick, !replay);
 }
 
