@@ -765,8 +765,15 @@ extern "C" void ws_vcol_clear_all(void)
 #define RASTER_P_MIN       6
 #define RASTER_REACH       64    /* px continued past a span at 16:9 ... */
 #define RASTER_REACH_MAX   (2 * WS_MARGIN_MAX + 24)
-static int raster_reach(void) { return WS_MARGIN <= WS_MARGIN_16_9 ? RASTER_REACH : 2 * WS_MARGIN + 24; }   /* ... and wider (a
-                                    render camera at a map's end shows both margins on one side: the clouds) */
+/* ... and wider: both margins (a render camera at a map's end shows them on one side: the clouds), or one and as
+   far as a row may end inside the 4:3 view (raster_line_row's slack, a period: the lab's and the flight's lines
+   were cut short at 20:9 and 21:9 without it) */
+#define RASTER_REACH_SLACK 520
+static int raster_reach(void)
+{
+    if (WS_MARGIN <= WS_MARGIN_16_9) return RASTER_REACH;
+    return std::min(std::max(2 * WS_MARGIN + 24, WS_MARGIN + RASTER_REACH_SLACK), RASTER_REACH_MAX);
+}
 #define RASTER_ROUND_GAP   20    /* cells: a row whose widest gap is less is drawn all round its plane (wide views) */
 
 #define RASTER_SEAM_PROBE  32   /* px each side of a whole row's wrap compared with its period (raster_model) */

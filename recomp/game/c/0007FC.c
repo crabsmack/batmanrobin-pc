@@ -162,6 +162,16 @@ void Op2_BranchOffScrY(uint16_t *screen, uint32_t *handler, const u16 **script, 
     next(handler, script);
 }
 
+/* native, past 16:9: how far a branch op's x bounds move out with the view's edges. Only bounds outside the 4:3
+   screen on both sides ask "has it left the screen?" (the toy figures', which then delete themselves: they are
+   placed past the wide edge); the others are places on the screen (the bosses' 10-310, the centre) */
+static void branch_far(const u16 *bounds, int *far_l, int *far_r)
+{
+    bool edges = (int16_t)bounds[0] < 0 && (int16_t)bounds[1] > 320;
+    *far_l = edges ? (int)WS_FAR_L() : 0;
+    *far_r = edges ? (int)WS_FAR_R() : 0;
+}
+
 /* Op2_BranchOffScrBox - a2 op: branches when the object's screen position is outside the box
  * [xlo, xhi] x [ylo, yhi].
  * In:  script = words xlo, xhi, ylo, yhi, offset; self
@@ -172,12 +182,14 @@ void Op2_BranchOffScrBox(uint16_t *screen, uint32_t *handler, const u16 **script
 {
     int16_t x = screen_x(self);
     *screen = (uint16_t)x;
-    if (x < (int16_t)*(*script)++) {
+    int far_l, far_r;
+    branch_far(*script, &far_l, &far_r);
+    if (x < (int16_t)*(*script)++ - far_l) {
         *script += 3;
         branch(handler, script);
         return;
     }
-    if (x <= (int16_t)*(*script)++) {
+    if (x <= (int16_t)*(*script)++ + far_r) {
         Op2_BranchOffScrY(screen, handler, script, self);
         return;
     }
@@ -194,11 +206,13 @@ void Op2_BranchOffScrX(uint16_t *screen, uint32_t *handler, const u16 **script, 
 {
     int16_t x = screen_x(self);
     *screen = (uint16_t)x;
-    if (x < (int16_t)*(*script)++) {
+    int far_l, far_r;
+    branch_far(*script, &far_l, &far_r);
+    if (x < (int16_t)*(*script)++ - far_l) {
         dk::jump(at_Op2_SkipGoto);
         return;
     }
-    if (x > (int16_t)*(*script)++) {
+    if (x > (int16_t)*(*script)++ + far_r) {
         dk::jump(at_Op2_Goto);
         return;
     }
@@ -299,6 +313,14 @@ void Op2_KillOffscreen200(KILL_PARAMS)
     kill_unless_inside(200, 320 + 2 * 200, 224 + 2 * 200, d0, handler, script, self);
 }
 
+/* the script's x bounds (words lo, hi; hi is read only when x is not below lo). Native, past 16:9: they move
+   out with the view's edges: an enemy placed for the wide edge (580 at 32:9) was past the flight's 400, 500
+   and 700, and died as it was made */
+static bool off_script_x(int16_t x, const u16 **script)
+{
+    return x < (int16_t)*(*script)++ - (int)WS_FAR_L() || x > (int16_t)*(*script)++ + (int)WS_FAR_R();
+}
+
 /* Op2_KillOffScrX - a2 op: destroys the object when its screen x is outside [lo, hi], else NEXT.
  * In:  script = words lo, hi; self
  * Out: Op2_Kill (script past the words tested), or NEXT; d0's low word the screen x
@@ -308,7 +330,7 @@ void Op2_KillOffScrX(KILL_PARAMS)
 {
     int16_t x = screen_x(self);
     set_low_word(d0, (uint16_t)x);
-    if (x < (int16_t)*(*script)++ || x > (int16_t)*(*script)++) {
+    if (off_script_x(x, script)) {
         dk::jump(at_Op2_Kill);
         return;
     }
@@ -326,7 +348,7 @@ void Op2_KillOffScrBox(KILL_PARAMS)
 {
     int16_t x = screen_x(self);
     set_low_word(d0, (uint16_t)x);
-    if (x < (int16_t)*(*script)++ || x > (int16_t)*(*script)++) {
+    if (off_script_x(x, script)) {
         dk::jump(at_Op2_Kill);
         return;
     }

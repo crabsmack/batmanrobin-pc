@@ -3131,6 +3131,20 @@ shape. Everything below is for margins over 40 only: 4:3 and 16:9 run the code t
   fights before it in g_TriggerList (its element is taken out of the list). Screen-placed enemies start past the
   wide edge (R20's `ws_place_x`); world-placed wave entries just outside the 4:3 view are moved there too
   (006FEA.c), unless they drop in from above. The airship's own runner (02F58C.c) keeps the wide edge.
+- **Enemies deleted as they were made** (2026-12-23): the ops with their x bounds in the script (Op2_KillOffScrX /
+  KillOffScrBox, and Op2_BranchOffScrBox / X where the bounds are outside the 4:3 screen on both sides) kept them, so
+  an enemy placed for the wide edge was already past them: the flight's at 400-700 (screen x 580 at 32:9, 780 at
+  48:9, where every one of 113 died on its first frames) and the toy figures' at 400-520. The bounds now move out by
+  `WS_FAR_L` / `WS_FAR_R` (0007FC.c). World-placed wave entries go to the wide edge at most (006FEA.c).
+- **The flight's stop** ("no C for code address $0045F9", 32:9 and 48:9, once its enemies live): 13 courses of the
+  zigzag biplanes and drones (e.g. $02DAAE-$02DB69) end with a leg 500-600 px long and no op after it. In 4:3 the kill
+  box always takes the enemy on that leg. Placed 240-440 px further right it reaches the leg's end inside the view,
+  Op2_GotoVector2 goes on at vector 2, and that is the next spawner's code (`45F9`, lea (xxx).l,a2). Now the
+  coroutine's step returns there and the enemy flies straight on to the box (003ADE.c), its target speeds set to the
+  cruise speed as a leg sets them: left cleared, as arriving at a point leaves them, it stops there and the flight's waves wait for good. All uses of the
+  SetVector2HereGoto family were scanned: only these 13 end so, and 4:3 can't get there without crashing.
+- **Lines cut short** (the lab and the flight at 20:9, the lab at 21:9): `raster_reach` left out how far a row may end
+  inside the 4:3 view (raster_line_row's slack).
 - **Self-checks**: past 16:9 each margin check runs on every 8th frame (`BR_WS_CHECK_EVERY=1`: every one).
 - **Measured** (headless, a scripted player, the 19 `start_stage` sections, ~2,000 frames each, against the
   build of 7e3834f): 4:3 and 16:9-gameplay `--digest --digest-fb` equal at every tick (16 sections), 16:9 and
