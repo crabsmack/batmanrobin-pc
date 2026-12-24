@@ -1,6 +1,5 @@
-/* shader.cpp - RetroArch shader presets (.slangp) on the played picture: the shader_preset option
- * (phase 6 R34, the kit's playbook/porting.md "Shader presets"). Off by default, presentation only.
- * Adapted from the X-Men 2 port's platform/native/shader.cpp (the same kit).
+/* shader.cpp - RetroArch shader presets (.slangp) on the played picture: the shader_preset option.
+ * Off by default, presentation only.
  *
  * librashader (github.com/SnowflakePowered/librashader, MPL-2.0) reads the preset and runs its passes;
  * it is loaded at run time from the library beside the game (librashader.dll / librashader.so, through
@@ -44,7 +43,7 @@
 #include <vector>
 
 #include "host_sdl.h"
-#include "options.h"
+#include "host_game.h"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -52,11 +51,11 @@
 #include <windows.h>
 #include <d3d11_1.h>
 #define LIBRA_RUNTIME_D3D11
-#define BR_LIBRA_FILE "librashader.dll"
+#define LIBRA_FILE "librashader.dll"
 #else
 #include <SDL_opengl.h>
 #define LIBRA_RUNTIME_OPENGL
-#define BR_LIBRA_FILE "librashader.so"
+#define LIBRA_FILE "librashader.so"
 #endif
 #include "external/librashader/librashader_ld.h"
 
@@ -105,12 +104,12 @@ bool load_library(void)
     L = librashader_load_instance();
     s_lib_ok = L.instance_loaded;
     if (!s_lib_ok)
-        fprintf(stderr, "[native] shader_preset: " BR_LIBRA_FILE " (ABI %d) not found beside the game: the plain picture\n",
+        fprintf(stderr, "[native] shader_preset: " LIBRA_FILE " (ABI %d) not found beside the game: the plain picture\n",
                 LIBRASHADER_CURRENT_ABI);
     return s_lib_ok;
 }
 
-/* the preset as given, else beside the game (a relative path in settings.ini means the game's folder) */
+/* the preset as given, else beside the game (a relative path in the settings file means the game's folder) */
 std::string resolve(const std::string &p)
 {
     if (FILE *f = fopen(p.c_str(), "rb")) { fclose(f); return p; }

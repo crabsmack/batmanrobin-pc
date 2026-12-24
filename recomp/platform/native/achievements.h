@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-/* build.txt beside the program (the package's "v1.4 <commit>", `dkit genesis recomp package --version`): its
+/* build.txt beside the program (the package's "v1.4 <commit>"): its
    version ("1.4"), or "" for a build without one (a dev build). The User-Agent's, the launcher's title's */
 std::string program_version(void);
 
@@ -15,7 +15,7 @@ std::string program_version(void);
    had), for its RetroAchievements hash (MD5 of the plain cartridge) */
 void achievements_rom(const uint8_t *rom, size_t n);
 /* runner.cpp: signs in with the settings file's [achievements] and loads the game's set. Off when not
-   signed in or `enabled = 0`; headless runs only with BR_RA_FAKE (the test server) */
+   signed in or `enabled = 0`; headless runs only with <PREFIX>RA_FAKE (the test server) */
 void achievements_init(bool played);
 bool achievements_on(void);
 /* every frame shown, after the frame's logic (not a rollback's replay): the conditions read its RAM.
@@ -48,8 +48,8 @@ void achievements_sign_out(void);
 std::string achievements_signed_in_user(void);
 bool achievements_enabled_ini(void);
 void achievements_set_enabled_ini(bool on);
-std::string achievements_user_agent(void);   /* "batmanrobin-pc/1.4 (Windows 11) rcheevos/12.5" */
-/* BR_HTTP_SELFTEST=URL: one GET through this system's HTTPS (http.cpp) with our User-Agent; 0 if answered */
+std::string achievements_user_agent(void);   /* "NAME/1.4 (Windows 11) rcheevos/12.5" */
+/* <PREFIX>HTTP_SELFTEST=URL: one GET through this system's HTTPS (http.cpp) with our User-Agent; 0 if answered */
 int achievements_http_selftest(const char *url);
 
 #endif

@@ -1,7 +1,6 @@
 /* shader.h - RetroArch shader presets (.slangp) on the played picture (shader.cpp, the shader_preset
  * option): librashader's filter chain between the game's frame and the window. */
-#ifndef BR_SHADER_H
-#define BR_SHADER_H
+#pragma once
 
 #include <stdint.h>
 
@@ -16,5 +15,3 @@ bool shader_draw(SDL_Renderer *ren, const uint32_t *fb, int stride, int w, int h
 void shader_toggle(void);               /* played: F8, the chain off and on again */
 const char *shader_state(void);         /* the exit line: none, no library, failed, on, toggled off */
 uint64_t shader_frames(void);           /* pictures drawn through the chain */
-
-#endif /* BR_SHADER_H */

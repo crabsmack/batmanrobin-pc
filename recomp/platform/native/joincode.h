@@ -1,7 +1,7 @@
 /* joincode.h - the launcher's join codes (launcher.cpp, room.cpp): the host's addresses in one code a player
- * can paste, with no server anywhere (X-Men 2's P7 R8: "No lobby server"; the kit's shared online code).
+ * can paste, with no server anywhere ("No lobby server").
  *
- *   BAT-5AB3-K9QF-M2PX-TV7     (a public address and a home network's, port 7000; this game's prefix)
+ *   XYZ-5AB3-K9QF-M2PX-TV7     (a public address and a home network's, port 7000; this game's prefix)
  *
  * Crockford base32 (no I, L, O, U; read case-blind, O as 0 and I/L as 1, dashes and spaces ignored) of:
  *   byte 0      0x20 (format 1) | 0x10 port 7000 for all | 0x08 a port per address | n-1 (n = 1..4 addresses)

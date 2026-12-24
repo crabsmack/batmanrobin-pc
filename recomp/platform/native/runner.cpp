@@ -77,6 +77,7 @@ extern "C" {
 #include "dkit_sync.h"
 #include "runtime/dk_image.h"
 #include "native_machine.h"
+#include "hackmod.h"
 #include "host_sdl.h"
 #include "options.h"
 #include "enhance.h"
@@ -232,7 +233,7 @@ static std::string rom_check(const char *path, std::vector<uint8_t> *out, const 
     return "";
 }
 
-std::string rom_check_path(const char *path) { return rom_check(path, nullptr); }   /* the launcher's */
+std::string rom_check_path(const char *path, std::vector<uint8_t> *out) { return rom_check(path, out); }   /* the launcher's */
 
 static int s_played_messages;   /* played (no --benchmark): a refusal is also a message box */
 
@@ -249,6 +250,21 @@ static void load_rom(const char *path)
     }
     memset(g_rom, 0, sizeof g_rom);
     memcpy(g_rom, img.data(), DK_ROM_SIZE);
+    std::string bad;
+    const int hack = hack_load(g_rom, DK_ROM_SIZE, sizeof g_rom, &bad);
+    if (hack < 0 || (hack && netplay_enabled())) {
+        if (hack > 0) bad = "Online play doesn't work with a ROM hack.";
+        else bad = "The ROM hack can't be played: " + bad + "\n\nChoose another patch, or turn the hack off, on the launcher's ROM Hacks page "
+                   "(start the game with --launcher if it doesn't show).";
+        fprintf(stderr, "[native] %s\n", bad.c_str());
+        fflush(stderr);
+        if (s_played_messages) host_message_error(bad.c_str());
+        exit(2);
+    }
+    if (hack) {   /* a patched game earns no achievements: they never learn a ROM's hash, so they never start */
+        fprintf(stderr, "[native] a ROM hack is on: no achievements\n");
+        return;
+    }
     achievements_rom(g_rom, DK_ROM_SIZE);   /* its RetroAchievements hash: the plain cartridge's MD5, whatever the dump's form */
     if (strcmp(form, "plain")) fprintf(stderr, "[native] %s: the cartridge (%s)\n", path, form);
 }
@@ -473,6 +489,7 @@ static void report_counters(void)
                     "\"sync_points\": %llu, \"a7_min\": null, \"stack_low\": %u, \"exported\": %s}\n",
             (unsigned long long)s_sync_rows, (unsigned)(s_stack_low & 0xFFFFFFu), exported);
     fprintf(stderr, "[dkit] options %s\n", options_effective_json().c_str());
+    hack_report();
     fprintf(stderr, "[dkit] enhance %s\n", enhance_line().c_str());
     fflush(stderr);
 }
@@ -843,6 +860,7 @@ int main(int argc, char **argv)
     const char *rom = nullptr, *script = nullptr, *plan = nullptr, *present_log = nullptr, *record = nullptr;
     uint32_t benchmark = 0, hash_frames = 0;
     int no_render = 0;
+    const char *hack = nullptr;   /* --hack PATCH.ips (hackmod.cpp); "" = none, whatever settings.ini says */
     int launcher = -1;   /* --launcher 1, --no-launcher 0, else settings.ini's [launcher] show (launcher.cpp) */
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -859,6 +877,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--audio-hash")) g_enh_flags.audio_hash = 1;
         else if (!strcmp(a, "--suppress-sfx")) g_enh_flags.suppress_sfx = 1;
         else if (!strcmp(a, "--record-inputs") && i + 1 < argc) record = argv[++i];   /* capture.cpp */
+        else if (!strcmp(a, "--hack") && i + 1 < argc) hack = argv[++i];
         else if (!strcmp(a, "--fresh-evidence")) {}
         else if (!strcmp(a, "--launcher")) launcher = 1;          /* show it, whatever settings.ini says */
         else if (!strcmp(a, "--no-launcher")) launcher = 0;       /* ... or not, this once */
@@ -908,6 +927,7 @@ int main(int argc, char **argv)
         static LaunchPlan lp;   /* netplay_arg keeps pointers into its strings */
         if (!launcher_run(rom ? std::string(rom) : find_rom(false), &lp)) return 0;   /* Quit: nothing ran */
         found = lp.rom;
+        hack = lp.hack.c_str();
         if (const char *d = getenv("BR_LAUNCHER_DRYRUN"); d && *d && strcmp(d, "0")) {   /* the test: the plan */
             auto js = [](const std::string &s) {   /* a JSON string (Windows paths have backslashes) */
                 std::string o = "\"";
@@ -919,8 +939,8 @@ int main(int argc, char **argv)
             };
             std::string args;
             for (const std::string &a : lp.netplay) args += (args.empty() ? "" : ", ") + js(a);
-            printf("[launcher] plan {\"rom\": %s, \"netplay\": [%s], \"options\": %s}\n", js(found).c_str(), args.c_str(),
-                   options_effective_json().c_str());
+            printf("[launcher] plan {\"rom\": %s, \"hack\": %s, \"netplay\": [%s], \"options\": %s}\n", js(found).c_str(),
+                   js(lp.hack).c_str(), args.c_str(), options_effective_json().c_str());
             fflush(stdout);
             return 0;
         }
@@ -937,6 +957,14 @@ int main(int argc, char **argv)
         if (found.empty()) { usage(); return 2; }
         rom = found.c_str();
     }
+    /* the ROM hack: the command line's, the launcher's, or (played without either) settings.ini's, as the options are;
+       never online unless asked for, and then refused */
+    static std::string ini_hack;
+    if (!hack && hack_ui() && played && !netplay_enabled() && options_ini_get("hack", "on", "0") == "1") {
+        ini_hack = options_ini_get("hack", "path", "");
+        hack = ini_hack.c_str();
+    }
+    if (hack) hack_select(hack);
     load_rom(rom);   /* refuses anything but the cartridge (exit 2) */
     crash_report_install(rom, !benchmark);   /* a stop leaves crash-reports/<time>/ (R27) */
     if (record) {
@@ -1008,6 +1036,7 @@ int main(int argc, char **argv)
     crc_init();
     sync_init();
     nm_power_on();
+    if (hack_active()) for (int &t : s_types) if (t == 0) t = 1;   /* six buttons (a hack that reads three sees three) */
     nm_set_pad_types(s_types[0], s_types[1]);
     capture_init();   /* BR_CAPTURE: the pictures to a video (capture.cpp) */
     if (!benchmark) return play();
@@ -1186,6 +1215,7 @@ void main_timeline_load(const std::vector<uint8_t> &in)
 static void report_played(void)
 {
     fprintf(stderr, "[dkit] options %s\n", options_effective_json().c_str());
+    hack_report();
     fprintf(stderr, "[dkit] enhance %s\n", enhance_line().c_str());
     host_pace_line();
     fflush(stderr);
@@ -1201,7 +1231,7 @@ static void show(uint64_t frame, const uint32_t *fb, int stride, int w, int h)
 {
     static uint64_t clock_from;
     static int clock_on;
-    static std::vector<uint32_t> between((size_t)512 * 480);
+    static std::vector<uint32_t> between((size_t)NM_FB_STRIDE * NM_FB_HEIGHT);
     const double T_US = 896040.0 * 1e6 / 53693175.0;   /* one NTSC frame: the present clock's unit */
     if (g_opt.high_fps > 0) {
         /* high_fps (R3, R28): R_k is made; the span (k-1)T..kT in even parts (enh_between_times)
@@ -1213,8 +1243,8 @@ static void show(uint64_t frame, const uint32_t *fb, int stride, int w, int h)
             double t0 = (double)(k - 1) * T_US, t1 = (double)k * T_US, ts[64];
             int nb = enh_between_times(t0, t1, g_opt.high_fps, ts, 64);
             for (int j = 0; j < nb; j++)
-                if (hf_interpolate(k, (ts[j] - t0) / T_US, between.data(), 512, w, h))
-                    host_present_at(between.data(), 512, w, h, ts[j]);
+                if (hf_interpolate(k, (ts[j] - t0) / T_US, between.data(), NM_FB_STRIDE, w, h))
+                    host_present_at(between.data(), NM_FB_STRIDE, w, h, ts[j]);
         }
         host_present_at(fb, stride, w, h, (double)k * T_US);
     } else {

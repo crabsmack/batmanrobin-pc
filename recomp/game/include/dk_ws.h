@@ -55,6 +55,53 @@ void ws_snow_walk_end(unsigned first, unsigned slots);
 #define WS_NOTE_PLACE(kind, sx, moved, obj, what) ((void)0)
 #endif
 
+/* The view past 16:9 (19.5:9 and 20:9: up to 88 px a side, 176 at a map's ends). What the game starts
+ * by the camera's x is of two kinds there: the things that stand in the world must exist by the time
+ * the wide view shows them, and the fights (camera locks, waves, bosses) must start where the game
+ * starts them: 440 px early, an arena would lock the camera a screen and a half short of its place.
+ * WS_FIGHT_R: how far right of the 4:3 view a fight starts (16:9's own: all of WS_WIN_R there).
+ * WS_FAR_L / WS_FAR_R: the px the view shows past 16:9's on a side, 0 up to 16:9. */
+enum { WS_FIGHT_PX = 40 };
+static inline bool ws_far_view(void) { return WS_ACT() > WS_FIGHT_PX; }
+static inline uint16_t WS_FIGHT_R(void)
+{
+    uint16_t r = WS_WIN_R();
+    return ws_far_view() && r > WS_FIGHT_PX ? (uint16_t)WS_FIGHT_PX : r;
+}
+static inline uint16_t WS_FAR_R(void) { return (uint16_t)(WS_WIN_R() - WS_FIGHT_R()); }
+static inline uint16_t WS_FAR_L(void)
+{
+    uint16_t l = WS_WIN_L();
+    return ws_far_view() && l > WS_FIGHT_PX ? (uint16_t)(l - WS_FIGHT_PX) : (uint16_t)0;
+}
+
+/* A script's own off-screen bounds (the x words of Op2_BranchOffScr*, Op2_KillOffScr*) in a view past 16:9.
+ * A bound outside the 16:9 view (x < -40 or > 360: the toys' (-50, 450), the players' (-50, 400)) means "gone
+ * from the screen", so it moves out with the view's edge: left where it is, a thing placed past the wide edge
+ * is removed the moment it is made, and one still in the picture vanishes. One inside it is the script's own
+ * (a turn, a stop, a shot) and stays; a kill's always moves. The identity up to 16:9. */
+static inline int ws_off_lo(uint16_t lo, bool kill)
+{
+    int v = (int16_t)lo;
+    return v <= (kill ? 0 : -WS_FIGHT_PX) ? v - (int)WS_FAR_L() : v;
+}
+static inline int ws_off_hi(uint16_t hi, bool kill)
+{
+    int v = (int16_t)hi;
+    return v >= 0x140 + (kill ? 0 : WS_FIGHT_PX) ? v + (int)WS_FAR_R() : v;
+}
+/* A world-placed wave entry just outside the 4:3 view (its spawn walks in): past 16:9 its place is inside the
+ * picture, so it starts as far past the wide edge instead. sx = its screen x; returns the px to add (0 up to
+ * 16:9, and for one above the view, which drops in). */
+static inline int16_t ws_walk_in(uint16_t sx, bool above)
+{
+    int x = (int16_t)sx;
+    if (above) return 0;
+    if (x >= 0x140 && x < 0x140 + WS_FIGHT_PX + (int)WS_FAR_R()) return (int16_t)WS_FAR_R();
+    if (x < 0 && x >= -WS_FIGHT_PX - (int)WS_FAR_L()) return (int16_t)-(int)WS_FAR_L();
+    return 0;
+}
+
 /* the kinds ws_note_place counts (widescreen.cpp's log names them) */
 enum { WS_PLACE_WAVE = 1, WS_PLACE_CAMERA_OFS = 2, WS_PLACE_ON_SCREEN = 3, WS_PLACE_POLICE_CAR = 4,
        WS_PLACE_WAVE_WORLD = 5 /* a world-placed wave entry: logged only (where it lands on screen) */,

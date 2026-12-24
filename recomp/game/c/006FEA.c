@@ -50,6 +50,10 @@ void VM5_SpawnEntry(uint32_t *d0, uint32_t *d1, uint32_t d2, uint32_t d3, uint32
     bool fixed_screen = !on_screen && (g_CameraX >> 16) == 0 && g_CameraLockX != 0;
     uint16_t sx = (uint16_t)(x - (uint16_t)(g_CameraX >> 16));
     int16_t moved = (on_screen || fixed_screen) ? (int16_t)(uint16_t)(ws_place_x(sx) - sx) : 0;
+    /* a world-placed entry just outside the 4:3 view (it walks in): past 16:9 its place is inside the wide
+       view, so it starts as far past that view's edge instead (one above the view drops in: it stays) */
+    if (!on_screen && !fixed_screen)
+        moved = ws_walk_in(sx, (int16_t)y < (int16_t)(g_CameraY >> 16));
     x = (uint16_t)(x + (uint16_t)moved);
     *d4 = (*d4 & 0xFFFF0000u) | x;
     *d5 = (*d5 & 0xFFFF0000u) | y;

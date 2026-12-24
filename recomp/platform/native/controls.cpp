@@ -1,6 +1,5 @@
-/* controls.cpp - the players' controls (controls.h): bindings, settings.ini's [player1] and [player2],
- * and the controllers. Adapted from the X-Men 2 port's platform/native/controls.cpp (the same kit):
- * 2 players and the 3-button pad's 8 buttons here.
+/* controls.cpp - the players' controls (controls.h): bindings, the settings file's [player1], [player2], ..., and
+ * the controllers. The game's own answers (players, 3 or 6 buttons, the settings file's name): host_game.h.
  *
  * Every Genesis button takes two keys and two controller inputs. A controller input is one of SDL's
  * standard game controller layout (south face button = `a`, `dpup`, `-lefty`, `lefttrigger`, ...), so
@@ -13,16 +12,16 @@
  * buttons in order, its first hat as the D-pad, its first axes as the sticks; the launcher's
  * press-a-button binds whatever it has.
  *
- * The defaults are the runner's fixed mapping before remapping (host_sdl.cpp, phase 5): keyboard
- * (player 1) arrows, Z X C = A B C, Enter = Start; every controller D-pad or left stick (dead zone 37%),
- * X A B = A B C, Start. Besides the 8 buttons, each player has Rewind (hold; rewind.cpp, R33): no pad
- * bit, any player's rewinds the game; by default Backspace (player 1's keys) and every controller's left
- * trigger (the game uses neither trigger). Controllers go to players 1-2 in plug-in order (an unplugged one frees its
+ * The defaults are the original fixed mapping: keyboard (player 1) arrows, Z X C = A B C,
+ * Enter = Start; every controller D-pad or left stick, X A B = A B C, Start. A 6-button game adds A S D = X Y Z,
+ * Q = Mode and LB Y RB = X Y Z, Back = Mode. Besides the pad's buttons, each player has Rewind (hold; rewind.cpp): no pad bit,
+ * any player's rewinds the game; by default Backspace (player 1's keys) and every controller's left
+ * trigger. Controllers go to the players in plug-in order (an unplugged one frees its
  * player, the next one plugged in takes the first free player). A player can instead have one
  * particular controller (by its GUID: two of the same model take the pinned players in plug-in
  * order) or none.
  *
- * settings.ini, a section per player not at the defaults:
+ * The settings file, a section per player not at the defaults:
  *   [player2]
  *   controller = auto | none | GUID      (controller_name = its name, for when it's unplugged)
  *   deadzone = 37                        (% of a stick's travel)
@@ -39,15 +38,25 @@
 extern "C" {
 #include "video/genesis_bus.h"
 }
-#include "options.h"
 
 PlayerControls g_controls[CTL_PLAYERS];
 
 namespace {
 
-const char *const k_names[CB_COUNT] = {"Up", "Down", "Left", "Right", "A", "B", "C", "Start", "Rewind (hold)"};
-const char *const k_keys[CB_COUNT] = {"up", "down", "left", "right", "a", "b", "c", "start", "rewind"};
+const char *const k_names[CB_COUNT] = {"Up", "Down", "Left", "Right", "A", "B", "C", "Start",
+#if HOST_SIX_BUTTONS
+                                       "X", "Y", "Z", "Mode",
+#endif
+                                       "Rewind (hold)"};
+const char *const k_keys[CB_COUNT] = {"up", "down", "left", "right", "a", "b", "c", "start",
+#if HOST_SIX_BUTTONS
+                                      "x", "y", "z", "mode",
+#endif
+                                      "rewind"};
 const uint16_t k_bits[CB_COUNT] = {GPAD_UP, GPAD_DOWN, GPAD_LEFT, GPAD_RIGHT, GPAD_A, GPAD_B, GPAD_C, GPAD_START,
+#if HOST_SIX_BUTTONS
+                                   GPAD_X, GPAD_Y, GPAD_Z, GPAD_MODE,
+#endif
                                    0 /* CB_REWIND: the host's, no pad bit */};
 
 PadIn btn(SDL_GameControllerButton b) { PadIn i; i.kind = PadIn::BUTTON; i.code = (int8_t)b; return i; }
@@ -56,9 +65,15 @@ PadIn axis(SDL_GameControllerAxis a, int dir) { PadIn i; i.kind = PadIn::AXIS; i
 /* the keyboard layouts (KEYS_ARROWS is player 1's default) */
 const SDL_Scancode k_arrows[CB_COUNT] = {SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT,
                                          SDL_SCANCODE_Z, SDL_SCANCODE_X, SDL_SCANCODE_C, SDL_SCANCODE_RETURN,
+#if HOST_SIX_BUTTONS
+                                         SDL_SCANCODE_A, SDL_SCANCODE_S, SDL_SCANCODE_D, SDL_SCANCODE_Q,
+#endif
                                          SDL_SCANCODE_BACKSPACE};
 const SDL_Scancode k_wasd[CB_COUNT] = {SDL_SCANCODE_W, SDL_SCANCODE_S, SDL_SCANCODE_A, SDL_SCANCODE_D,
                                        SDL_SCANCODE_J, SDL_SCANCODE_K, SDL_SCANCODE_L, SDL_SCANCODE_SPACE,
+#if HOST_SIX_BUTTONS
+                                       SDL_SCANCODE_U, SDL_SCANCODE_I, SDL_SCANCODE_O, SDL_SCANCODE_TAB,
+#endif
                                        SDL_SCANCODE_UNKNOWN /* rewind: the arrows layout's Backspace is enough */};
 
 std::string trim(const std::string &s)
@@ -257,6 +272,12 @@ void controls_pad_defaults(int p)
     c.pad[CB_B][0] = btn(SDL_CONTROLLER_BUTTON_A);
     c.pad[CB_C][0] = btn(SDL_CONTROLLER_BUTTON_B);
     c.pad[CB_START][0] = btn(SDL_CONTROLLER_BUTTON_START);
+#if HOST_SIX_BUTTONS
+    c.pad[CB_X][0] = btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
+    c.pad[CB_Y][0] = btn(SDL_CONTROLLER_BUTTON_Y);
+    c.pad[CB_Z][0] = btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+    c.pad[CB_MODE][0] = btn(SDL_CONTROLLER_BUTTON_BACK);
+#endif
     c.pad[CB_REWIND][0] = axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 1);   /* the game uses neither trigger */
     c.deadzone = 37;
 }
@@ -307,7 +328,7 @@ std::string controls_key_label(int sc)
     return n;
 }
 
-/* settings.ini's names: key:NAME (SDL's scancode name; #N where it has a comma or none), pad:NAME (SDL's
+/* the settings file's names: key:NAME (SDL's scancode name; #N where it has a comma or none), pad:NAME (SDL's
    mapping names; an axis signed: pad:-lefty, pad:+lefttrigger or pad:lefttrigger) */
 static std::string key_text(int sc)
 {
@@ -408,14 +429,14 @@ void controls_load(void)
             std::string v = options_ini_get(sec.c_str(), k_keys[b], none);
             if (v == none) continue;
             if (!controls_parse(v, c.key[b], c.pad[b]))
-                fprintf(stderr, "[native] settings.ini [%s] %s = %s: some of it isn't a key or controller input\n", sec.c_str(),
+                fprintf(stderr, "[native] " HOST_INI_NAME " [%s] %s = %s: some of it isn't a key or controller input\n", sec.c_str(),
                         k_keys[b], v.c_str());
         }
     }
     rewind_inputs_yield();
 }
 
-/* a settings.ini from before Rewind had inputs may bind its defaults (Backspace, a left trigger) to a
+/* a settings file from before Rewind had inputs may bind its defaults (Backspace, a left trigger) to a
    button: the input stays the button's, Rewind has none there */
 static void rewind_inputs_yield(void)
 {
@@ -754,7 +775,7 @@ bool controls_capture_pad(const SDL_Event &e, PadIn *in)
     return true;
 }
 
-/* ---- the self-test (BR_PAD_SELFTEST, with host_sdl.cpp's slots) ------------------------------ */
+/* ---- the self-test (<prefix>PAD_SELFTEST, with host_sdl.cpp's slots) ------------------------------ */
 
 int controls_selftest(void)
 {
@@ -800,10 +821,13 @@ int controls_selftest(void)
     controls_keyboard_preset(1, KEYS_WASD);
     check("WASD for player 2 takes J from player 1", controls_keyboard_layout(1) == KEYS_WASD && !g_controls[0].key[CB_C][1] &&
                                                          g_controls[0].key[CB_UP][0] == SDL_SCANCODE_UP);
+#if HOST_SIX_BUTTONS
+    check("... and A S D", !g_controls[0].key[CB_X][0] && !g_controls[0].key[CB_Y][0] && !g_controls[0].key[CB_Z][0]);
+#endif
     controls_defaults(1);
     check("not default after a change", !controls_is_default(0) && controls_is_default(1));
-    /* Rewind (rewind.cpp, R33): Backspace and the left trigger, no pad bit; F5-F7 are the game's own; an
-       old settings.ini's Backspace or left trigger on a button keeps it there */
+    /* Rewind (rewind.cpp): Backspace and the left trigger, no pad bit; F5-F7 are the game's own; an
+       old settings file's Backspace or left trigger on a button keeps it there */
     for (int p = 0; p < CTL_PLAYERS; p++) controls_defaults(p);
     check("Rewind's defaults", controls_ini_value(0, CB_REWIND) == "key:Backspace, pad:lefttrigger" &&
                                    controls_ini_value(1, CB_REWIND) == "pad:lefttrigger" && !ctl_button_bit(CB_REWIND));

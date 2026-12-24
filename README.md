@@ -140,7 +140,7 @@ rollback netplay ([recomp-net](https://github.com/RetroPortingToolKit/recomp-net
 [rbengine](https://github.com/RetroPortingToolKit/rbengine)): each press reaches the other game
 within 5 frames, a late one is predicted and corrected, and both games compare a digest of the
 game's state as they go. The host's game options (`weapon_level`, `lives`, `weapon_loss`, `start_stage`,
-`16:9-gameplay`) apply to both; picture and sound options stay each player's own. Quick saves and
+a `-gameplay` view) apply to both; picture and sound options stay each player's own. Quick saves and
 rewind are off online. Both players need the same version (the launcher says so before a game
 starts). Checked by real game processes against each other on one machine, over a simulated
 connection of up to 120 ms each way with 10% loss, and between a Windows and a Linux build: the
@@ -158,7 +158,8 @@ computers after an online game. It can hold paths on your PC and network address
 ## Options
 
 By default the port follows your display: `widescreen` and `high_fps` are `auto`, and on a
-widescreen display `auto` is the **16:9-gameplay** mode, which plays slightly differently from the
+widescreen display `auto` is the display's own shape, from 16:10 (Steam Deck) to 20:9 (phones), in its
+**-gameplay** mode, which plays slightly differently from the
 cartridge (enemies become active across the wide view); on a 4:3 or 5:4 display, and in every
 automated check, it is the original 4:3. `unlimited_sprites` is on (no sprite flicker),
 `music_voices` gives the music chips of its own, and `scaling` fills the window. Every other option
@@ -173,7 +174,7 @@ batmanrobin_native.exe --options --json      # every option, its values and defa
 
 | Option | Values | What it does |
 |---|---|---|
-| `widescreen` | `auto`, `0`, `16:9`, `16:9-gameplay` | The default, `auto`, is `16:9-gameplay` on a display wider than 3:2 (16:10, 16:9, ultrawide), else `0` (online, the host's choice of `16:9-gameplay` applies to both players). A 16:9 view. `16:9`: the game itself plays exactly as in 4:3; the extra margins are drawn from the level, and enemies appear about 40 px inside them, where the original creates them. `16:9-gameplay`: enemies and objects become active across the whole wide view and the players can walk into the margins; fights play slightly differently from the original. **F10** steps through `0`, `16:9` and `16:9-gameplay` in game. |
+| `widescreen` | `auto`, `0`, `16:10`, `16:9`, `19.5:9`, `20:9`, each also with `-gameplay` | The default, `auto`, is your display's shape with `-gameplay` when it is wider than 3:2 (wider than 20:9: `20:9-gameplay`), else `0` (online, the host's choice of a `-gameplay` view applies to both players). Any other shape between 16:10 and 20:9 works too (`2:1`). By itself (`16:9`): the game plays exactly as in 4:3; the extra margins are drawn from the level, and enemies appear inside them, where the original creates them. With `-gameplay`: enemies and objects become active across the whole wide view and the players can walk into the margins; fights play slightly differently from the original. A few places drawn for the 4:3 screen (the lift, the cat head, the Mad Hatter, Mr. Freeze) keep black sides. **F10** steps through off, wide and wide with `-gameplay` in game. |
 | `high_fps` | `auto`, `0`, `120`, `144`, `165`, `240`, or any 61-1000 | The default, `auto`, is the display's own rate when it is over 60 Hz (and the next display's when the window moves to another), else `0`. Frames in between the game's 60 Hz frames, with sprites and scrolling interpolated. Each 1/60 s is split evenly into the rate's share rounded (120 and 144: 2 pictures, 165: 3, 240: 4), so a display at a multiple of 60 shows every picture for the same time; set your display's rate. The automated checks run it at 120 and 144 Hz. **F9** toggles it in game. |
 | `unlimited_sprites` | `1`, `0` | No sprite flicker: no per-line sprite limit and no 80-sprite cap. On by default; `0` = the cartridge's flicker. |
 | `scaling` | `sharp_bilinear`, `integer`, `nearest` | How the picture is enlarged to the window. `sharp_bilinear` (the default): fills the window with every game pixel the same size, blending one screen pixel where two meet. `integer`: the largest whole multiple that fits, sharp, with a black border. `nearest`: fills the window, sharp, but at most sizes some pixels come out a screen pixel wider or taller than others. At a whole multiple (the 3x window) all three look the same. **F4** switches it in game. |

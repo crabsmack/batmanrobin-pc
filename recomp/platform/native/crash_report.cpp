@@ -1,4 +1,5 @@
 /* crash_report.cpp - the session's input log and the report a stop leaves (crash_report.h). */
+#include "hackmod.h"
 #include "crash_report.h"
 #include "achievements.h"
 
@@ -69,6 +70,14 @@ std::string options_cli(void)
         p = v1 + 1;
     }
     return o;
+}
+
+/* the replay command's ROM hack: the patch's file name (no folder: a report may be shared) */
+std::string hack_cli(void)
+{
+    std::string h = hack_name();
+    size_t end = h.rfind(" (CRC-32");
+    return end == std::string::npos ? "" : " --hack \"" + h.substr(0, end) + "\"";
 }
 
 std::string exe_dir(void)
@@ -250,7 +259,7 @@ static void record_at_exit(void)
     size_t cut = name.find_last_of("/\\");
     if (cut != std::string::npos) name = name.substr(cut + 1);
     std::string replay = "batmanrobin_native \"" + s_rom + "\" --benchmark " + std::to_string(s_frames) +
-                         " --input-script " + name + " --options " + s_first_options;
+                         " --input-script " + name + hack_cli() + " --options " + s_first_options;
     if (write_log(s_record, replay).empty()) fprintf(stderr, "[native] cannot write %s\n", s_record.c_str());
     else fprintf(stderr, "[native] %llu frames of inputs in %s\n", (unsigned long long)s_frames, s_record.c_str());
 }
@@ -300,7 +309,7 @@ void crash_report_write(const char *reason)
     mkdir_one(dir.c_str());
 
     std::string replay = "batmanrobin_native \"" + s_rom + "\" --benchmark " + std::to_string(s_frames + 600) +
-                         " --input-script inputs.input --options " + s_first_options;
+                         " --input-script inputs.input" + hack_cli() + " --options " + s_first_options;
     std::string log = write_log(dir + "/inputs.input", replay);
     std::string rep = dir + "/report.txt";
     if (FILE *f = fopen(rep.c_str(), "w")) {
@@ -308,6 +317,7 @@ void crash_report_write(const char *reason)
         fprintf(f, "The Adventures of Batman and Robin (native port, %s) stopped.\n\n", ver.empty() ? "dev build" : ("v" + ver).c_str());
         fprintf(f, "Why:      %s\n", reason);
         fprintf(f, "Frame:    %llu frames since power-on\n", (unsigned long long)s_frames);
+        if (hack_active()) fprintf(f, "ROM hack: %s\n", hack_name().c_str());
         fprintf(f, "Options:  %s (at the stop)\n", options_cli().c_str());
         fprintf(f, "Started:  %s\n", s_first_options.c_str());
         fprintf(f, "Inputs:   %s\n\n", log.empty() ? "(could not be written)" : "inputs.input");
@@ -319,7 +329,9 @@ void crash_report_write(const char *reason)
     fprintf(stderr, "[native] stopped: %s; report in %s\n", reason, dir.c_str());
     fflush(nullptr);   /* every stream: a recorded session's sync rows too (<name>.sync.csv) */
     if (s_played && !s_test_frame) {   /* (a test's stop shows no box: nobody is there to close it) */
-        std::string msg = std::string("The game stopped:\n") + reason + "\n\nA report and the session's inputs "
+        std::string msg = std::string("The game stopped:\n") + reason +
+                          (hack_active() ? "\n\nYou were playing a ROM hack, which is experimental: the hack may have caused this itself. "
+                                           "Before reporting it, please check whether the game does the same without the hack." : "") + "\n\nA report and the session's inputs "
                           "were saved in\n" + dir;
         host_message_error(msg.c_str());   /* printed instead where nobody can close it (host_sdl.cpp) */
     }

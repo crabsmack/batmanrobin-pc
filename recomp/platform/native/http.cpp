@@ -1,4 +1,4 @@
-/* http.cpp (from the X-Men 2 port's, the same kit) - HTTPS for the RetroAchievements client (http.h). Windows: WinHTTP (the system's TLS and
+/* http.cpp - HTTPS for the RetroAchievements client (http.h). Windows: WinHTTP (the system's TLS and
  * proxy settings). Linux: libcurl, loaded at run time (libcurl.so.4 or its GnuTLS build), so the
  * package needs no libcurl to start; without one, achievements say so and the game plays on. Android:
  * the system's HttpURLConnection (android_host.cpp). */

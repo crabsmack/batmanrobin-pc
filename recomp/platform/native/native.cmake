@@ -92,6 +92,9 @@ function(native_runner TARGET)
         "${NATIVE_DIR}/machine.cpp"
         "${NATIVE_DIR}/sound2.cpp"
         "${NATIVE_DIR}/runner.cpp"
+        "${NATIVE_DIR}/hackmod.cpp"
+        "${NATIVE_DIR}/hack_hooks.cpp"
+        "${NATIVE_DIR}/hack_cpu.c"
         "${NATIVE_DIR}/state.cpp"
         "${NATIVE_DIR}/rewind.cpp"
         "${NATIVE_DIR}/options.cpp"
@@ -139,7 +142,8 @@ function(native_runner TARGET)
         "${RUNNER_ROOT}/external/ymfm/src/ymfm_adpcm.cpp"
         "${RUNNER_ROOT}/external/ymfm/src/ymfm_pcm.cpp")
     target_compile_definitions(${TARGET} PRIVATE DK_NATIVE=1 GENESIS_GAME_VERSION="${PROJECT_VERSION}"
-        GENESIS_BATCHED_PLANES=$<STREQUAL:${GENESIS_VDP_PLANE_IMPL},BATCHED> ${NR_DEFS})
+        GENESIS_BATCHED_PLANES=1   # the wide view rewrites a line's planes (gvdp_set_plane_hook); the same pixels as SCALAR
+        ${NR_DEFS})
     target_include_directories(${TARGET} PRIVATE ${GAME_INCLUDE_DIRS} "${CMAKE_SOURCE_DIR}/game/include"
                                "${CMAKE_SOURCE_DIR}/platform" "${NATIVE_DIR}" "${NATIVE_IMGUI}" "${NATIVE_IMGUI}/backends"
                                "${NATIVE_FONTS_DIR}")

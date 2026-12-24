@@ -172,12 +172,12 @@ void Op2_BranchOffScrBox(uint16_t *screen, uint32_t *handler, const u16 **script
 {
     int16_t x = screen_x(self);
     *screen = (uint16_t)x;
-    if (x < (int16_t)*(*script)++) {
+    if (x < ws_off_lo(*(*script)++, false)) {   /* native: an off-screen bound moves out with a view past 16:9 */
         *script += 3;
         branch(handler, script);
         return;
     }
-    if (x <= (int16_t)*(*script)++) {
+    if (x <= ws_off_hi(*(*script)++, false)) {
         Op2_BranchOffScrY(screen, handler, script, self);
         return;
     }
@@ -194,11 +194,11 @@ void Op2_BranchOffScrX(uint16_t *screen, uint32_t *handler, const u16 **script, 
 {
     int16_t x = screen_x(self);
     *screen = (uint16_t)x;
-    if (x < (int16_t)*(*script)++) {
+    if (x < ws_off_lo(*(*script)++, false)) {   /* native: as Op2_BranchOffScrBox */
         dk::jump(at_Op2_SkipGoto);
         return;
     }
-    if (x > (int16_t)*(*script)++) {
+    if (x > ws_off_hi(*(*script)++, false)) {
         dk::jump(at_Op2_Goto);
         return;
     }
@@ -308,7 +308,7 @@ void Op2_KillOffScrX(KILL_PARAMS)
 {
     int16_t x = screen_x(self);
     set_low_word(d0, (uint16_t)x);
-    if (x < (int16_t)*(*script)++ || x > (int16_t)*(*script)++) {
+    if (x < ws_off_lo(*(*script)++, true) || x > ws_off_hi(*(*script)++, true)) {   /* native: a view past 16:9 */
         dk::jump(at_Op2_Kill);
         return;
     }
@@ -326,7 +326,7 @@ void Op2_KillOffScrBox(KILL_PARAMS)
 {
     int16_t x = screen_x(self);
     set_low_word(d0, (uint16_t)x);
-    if (x < (int16_t)*(*script)++ || x > (int16_t)*(*script)++) {
+    if (x < ws_off_lo(*(*script)++, true) || x > ws_off_hi(*(*script)++, true)) {   /* native: a view past 16:9 */
         dk::jump(at_Op2_Kill);
         return;
     }

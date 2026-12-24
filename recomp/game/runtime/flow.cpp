@@ -108,6 +108,7 @@ static void (*find(uint32_t a))(void)
 static void dispatch(uint32_t a)
 {
     a &= 0xFFFFFFu;
+    if (s_host.interp && s_host.interp(a)) return;
     if (void (*slot)(void) = find(a)) {
         if (s_host.entry) s_host.entry(a);
         slot();
@@ -183,6 +184,8 @@ void rts(void)
     s_ret = pop32() & 0xFFFFFFu;
     s_ret_new = 1;
 }
+
+int in_interrupt(void) { return s_irq != 0; }
 
 [[noreturn]] void reset(uint32_t entry)
 {

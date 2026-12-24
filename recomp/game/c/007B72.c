@@ -133,7 +133,7 @@ static Walk s_walk;
  * enters w.piece (so the self-check below still compares the 4:3 pieces), only ws_draw's list. */
 static bool s_ws_on;
 static bool s_snow_on;   /* the game-over flakes are being named this walk (widescreen.cpp) */
-static constexpr int WS_X_MIN = -112, WS_X_END = 400;   /* screen x a margin piece may start at */
+static int s_ws_x_min = -112, s_ws_x_end = 400;   /* screen x a margin piece may start at (ws_draw_reach) */
 
 /* the art block a non-resident culled frame would be loaded from (Spr_QueueArtDMA's layout: word
    cost, word chunks n, n chunk codes = 4 x tiles, the tiles; chunk k goes to the descriptor's
@@ -158,7 +158,7 @@ static uint32_t art_tile(uint32_t art, unsigned chunk, unsigned rel, unsigned ti
 static bool ws_piece(uint16_t px, uint16_t py, const SprPiece *p, uint16_t attr, const ArtDesc *d, uint32_t art)
 {
     int sx = (int16_t)px - (0x80 - SAT_BIAS), sy = (int16_t)py - (0x80 - SAT_BIAS);
-    if (sx < WS_X_MIN || sx >= WS_X_END)
+    if (sx < s_ws_x_min || sx >= s_ws_x_end)
         return false;
     WsDrawPiece m;
     m.x = (int16_t)sx;
@@ -372,6 +372,8 @@ static void native_table(uint16_t start, uint16_t sat)
     w.off_x = g_SprOffsetX;
     w.off_y = g_SprOffsetY;
     s_ws_on = ws_draw_on() != 0;                      /* R11: the margin pieces of this table */
+    s_ws_x_min = -32 - ws_draw_reach();
+    s_ws_x_end = 320 + ws_draw_reach();
     if (s_ws_on)
         ws_draw_begin();
     s_snow_on = ws_snow_walk_begin() != 0;

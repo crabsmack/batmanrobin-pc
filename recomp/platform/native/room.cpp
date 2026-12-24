@@ -1,5 +1,4 @@
-/* room.cpp - the launcher's waiting room for a join code: see room.h (the kit's shared online code,
-   dkit/templates/native/online/; this game's names in online_game.h) */
+/* room.cpp - the launcher's waiting room for a join code: see room.h (this game's names: online_game.h) */
 #include "room.h"
 #include "online_game.h"
 
@@ -403,7 +402,7 @@ void room_join_pump(RoomJoin *j)
         if (w.size() < 2 || (uint32_t)strtoul(w[1].c_str(), nullptr, 10) != j->nonce) continue;
         j->last_heard = now;
         if (w[0] == "VER")
-            return join_fail(j, "The host's game is another version than yours. Both players need the same version of "
+            return join_fail(j, "The host's game is another version than yours. Everyone needs the same version of "
                                 ONLINE_GAME_NAME " (the newest is on its GitHub releases page).");
         if (w[0] == "FULL") return join_fail(j, "That game is full, or it has started already.");
         if (w[0] == "BYE") return join_fail(j, "The host stopped the game.");

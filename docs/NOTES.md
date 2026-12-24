@@ -3105,6 +3105,54 @@ only while a frame is drawn, or the name tables (masked from `game_crc32` by the
     times), the stage-3 PlaceOnScreen sites at x 350, the flights' lane jets
     (Enemy_Jet_SpawnMissileLauncher: 2 objects in the control, 0 widened).
 
+## Widescreen: other shapes, 16:10 to 20:9 (deck-phone-aspects, 2026-12-23)
+
+The Steam Deck's 16:10 and phones' 19.5:9 and 20:9, ported from victoria4dx's pull request 1 on the public repo
+(which adds 21:9, 32:9 and 48:9) and corrected. The user: Deck and phones first; ultrawide "if we can get [it]
+working".
+
+- **The view** is 320 + 2 x `g_opt.ws_margin` px, a multiple of 8 a side: 16 = 16:10 (352), 40 = 16:9 (400), 64 = 2:1,
+  80 = 19.5:9 (480), 88 = 20:9 (496). `auto` is the display's shape with -gameplay past 3:2, at most 20:9. The seal and
+  the sync state carry the host's margin (NP_VERSION 6). 21:9 needs 104 (528 px): past the engine's 512-px line.
+- **Past 16:9 a plane doesn't hold the margins** (512 px round, streamed for 320): the engine's plane hook
+  (`gvdp_set_plane_hook`, batched planes) rewrites a line's margin pixels from the level map (`far_map`, `far_line`) and
+  the raster rows; sprites use a signed x with a masking word of its own. **The hook leaves the 320 columns of the 4:3
+  view alone** (past the fire's cut it blanks its lines there): the street's next window fire (`k_fire_at`) was drawn there before the game lit it (3 px, 19 frames).
+- **Online, the host's -gameplay view is every player's** (sealed: it changes the game). On a screen of another shape it
+  has black bars. The launcher's host page lists what both players get (`options_shared`), and a joiner's game shows it for
+  8 s (`shared_notice`, netplay.cpp); nothing is said when it is all the cartridge's.
+- **What the game decides** moves only in -gameplay and only past 16:9 (dk_ws.h `WS_FAR_L/R`, 0 up to 16:9):
+  - `ws_off_lo/hi`: a script's own off-screen bounds (Op2_BranchOffScrX/Box past 16:9's edge, Op2_KillOffScrX/Box
+    always). Without it the toys ($13B9E and the like, box (-50, 450)) were deleted the frame they were placed: the
+    spotted room nearly empty from 20:9 up. The players' own scripts ($04CFCC, $04FB08) test (-50, 400), inside
+    what a player reaches at 20:9. Bounds inside the 16:9 view are the script's turns, stops and shots: unchanged.
+  - `ws_walk_in`: a world-placed wave entry just outside 4:3 starts past the wide edge (also in hack_hooks.cpp).
+  - fights and camera locks still start at 16:9's 40 px (`WS_FIGHT_R`).
+- **A whole row whose 4:3 view has crossed the plane's wrap** goes on with the plane's next lap (raster_line_row: no
+  period slack for span 2). The PR gave it a period of slack: 450 lab lines cut at 20:9 in one section's start.
+- **HUD panels stay at 16:9's places** in a wider view: a phone's corners, camera hole and touch buttons take the edges.
+- **Not found out**: with the kill bounds moved at 32:9 and 48:9 the flight stopped (`no C for code address $0045F9`
+  from Obj_RunList, an object's handler overwritten). Not seen in 256 bot runs up to 20:9 (at least 23 of the pool's
+  objects free); find it before going past 20:9.
+- **Checks**: `tas_sections.py check --mode widescreen=20:9-gameplay` (repeatable; any shape, E11's rules).
+  fb_centre leaves out the HUD where either view draws it, so the 4:3 run must know the width it is compared
+  with (`BR_WS_CENTRE_MARGIN`, set by the tool): without it every 16:10 frame "differed". `ws_determinism.py
+  --widescreen`, hackcheck's `wide-far`.
+- **Measured** (2026-12-23): the whole TAS (57 chunks a mode, 122,000 gameplay frames) at 16:10, 19.5:9 and 20:9, each with and
+  without -gameplay, 20:9 at 144 Hz, and 16:9's three: 0 terrain or raster errors, the plain modes' game and picture
+  centre = the 4:3 run's. The first full pass had 3 chunks of 1-street differ at plain 20:9 (the fire, above); after that
+  fix the three street sections were rerun in five modes and pass, the rest was not (the fix is on the fire's lines
+  only). v1.8 against this build at 4:3, 16:9 and 16:9-gameplay, 16 section starts of 2,501 rows: state and picture
+  equal. Bots (4 seeds x 16 sections, 4,500 frames), 16:9 / 16:10 / 19.5:9 / 20:9: damage dealt 641 / 649 / 579 / 600,
+  deaths 26 / 25 / 22 / 23, score 75.3k / 75.8k / 75.3k / 74.9k, enemies that reach the 4:3 middle 91 / 94 / 84 / 82%. rewindcheck at 20:9-gameplay,
+  playtest_checks, hackcheck 19/19, ws_determinism, two netplay pairs of different shapes (0 desyncs): pass.
+  render p99 at 144 Hz was over E4's 6.9 ms (18.8 ms at 16:9) under other work's load: not judged, rerun it alone
+- **On a phone** (Pixel 11 Pro's 2856 x 1280 on the emulator): 20:9 leaves ~10 px of black a side (16:9 left 285), the
+  title and story screens stay 4:3, the buttons lie over the picture. The user's phone replays equal to the PC
+  (scenario-level-skip, -two-player, -sec-2300-s1, -sec-3200-s1, 12,000 frames of the TAS), 400 fps at 20:9 and
+  354 at 16:9 on that stretch.
+- **Black sides stay** in the lift, the cat head, the Hatter and Freeze: art drawn for 320 px.
+
 ## Phase 6: high fps (R3, E4, hfps-p6, 2026-10-30)
 
 `high_fps=H` (120, 144, ...; F9 in played runs) shows the frames of an H Hz clock between two logic
@@ -4209,9 +4257,28 @@ by time (the stream's packets are not evenly spaced). Since then playtests recor
   placed; every sprite counter in the log was 0 (sat_cache_mismatch, line_drops, host_sprites_misplaced,
   sprites_lost).
 
+## ROM hacks: a patched cartridge on the native machine (experimental, 2026-12-23)
+
+Any .ips patch the player brings, applied to their own verified cartridge in memory; nothing of any hack is in this
+repository. Not offered in the launcher yet (`hack_ui`, hackmod.h: `BR_HACK_UI=1` shows its page); `--hack FILE` works.
+
+- **How.** A routine whose bytes the patch leaves alone stays our C, enhancements included; the rest, and the code the
+  patch adds, is interpreted on the native machine (hackmod.cpp, hack_cpu.c, hack_funcs.inc).
+- **Enhancements in a routine a patch changes** come back at points of its code (hack_hooks.cpp) and do nothing at the
+  option's cartridge value, so the hack's own rule stands. A new enhancement in such a routine gets a hook too.
+- **Off with a hack:** achievements and online play.
+
 ## Open questions
 
 What was tried, so the next session doesn't repeat it.
+
+- **achievecheck's "online: both seats read the same 5400 confirmed frames" fails (deck-phone-aspects, 2026-12-23).**
+  The two seats' hashes of the confirmed RAM images (all 64 KB) differ in 4 of 5 sessions on this build and
+  in 3 of 3 on the released v1.8's exe, so it isn't the wide views' change. In all of them: exit 0, 0 desyncs (the digest agrees),
+  5,400 frames each, and in the one full achievecheck run the same unlocks on the same ticks. It passed when it was
+  written (c58c99a). The machine was busy this time. Not known: which bytes differ. Next: write both seats' kept images at the first
+  differing frame (achievements.cpp, where `gn.hash` is mixed) and compare; if they are bytes the digest leaves out,
+  hash what the digest covers.
 
 - **P4 D4: the 12 undetermined files as synthetic cases (cov17, 2026-10-29; ruling 5 step 2, each
   case's state consistent with the entries below, its comment citing them, 0 mismatches on the

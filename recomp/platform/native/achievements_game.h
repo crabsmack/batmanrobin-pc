@@ -9,6 +9,7 @@
 #pragma once
 
 #include <stdint.h>
+#include "options.h"   /* declares options_exe_dir, options_ini_get and options_ini_write */
 
 #define ACH_AGENT_NAME "batmanrobin-pc"        /* the User-Agent's product: the public repository's name */
 #define ACH_ENV(name)  "BR_" name              /* the tests' switches: BR_RA_FAKE, BR_RA_SKIP_RESTORE, ... */

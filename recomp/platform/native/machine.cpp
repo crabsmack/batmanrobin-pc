@@ -46,6 +46,7 @@
 #include <string>
 #include <vector>
 
+#include "hackmod.h"
 extern "C" {
 #include "video/genesis_machine.h"
 #include "video/genesis_dac.h"
@@ -138,8 +139,8 @@ static int s_extra;              /* nm_run_frame stopped at an extra V-int (play
 /* The picture */
 
 static uint32_t s_cram_argb[GVDP_OUTPUT_PALETTE_SIZE];
-#define FB_STRIDE 512
-#define FB_HEIGHT 480
+#define FB_STRIDE NM_FB_STRIDE   /* native_machine.h */
+#define FB_HEIGHT NM_FB_HEIGHT
 static uint32_t s_fb[FB_STRIDE * FB_HEIGHT];
 
 static void colour_cb(void *u, unsigned idx, uint16_t bgr9)
@@ -1451,5 +1452,6 @@ extern "C" void nm_state_init(void)
     state_section_custom("ws_draw", wsd_save, wsd_load);        /* R11's margin draws */
     state_section_custom("widescreen", ws_save, ws_load);       /* what the widescreen code was told */
     state_section_custom("sound", snd_full_save, snd_full_load);   /* machine 2, the synthesis, the chips */
+    hack_state_init();                                          /* "hack": a ROM hack's interpreter (none without one) */
     state_after_load(machine_after_load);
 }

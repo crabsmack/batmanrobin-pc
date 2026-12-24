@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "controls.h"
+#include "host_game.h"
 #include "options.h"
 #include "osd_font.h"
 #include "rewind.h"
@@ -249,7 +250,7 @@ void touch_load(void)
 
 bool touch_save(void)
 {
-    if (!s_have) return true;   /* nothing of it to keep, and a PC's settings.ini stays as it was */
+    if (!s_have) return true;   /* nothing of it to keep, and a PC's ini file stays as it was */
     return options_ini_write("touch", {{"show", k_show[g_touch.show]}, {"size", std::to_string(g_touch.size)},
                                        {"opacity", std::to_string(g_touch.opacity)}},
                              "the on-screen buttons; show = auto: while player 1 has no controller; or on, off");
@@ -285,7 +286,9 @@ void touch_layout(int w, int h, float dpi)
     /* the D-pad and A B C grow with `size`, as far as a narrow screen lets them; the small ones stay */
     const float k = std::min(g_touch.size / 100.0f, (w / mm - 3) / 83), u = mm * k;
     s_mm = u;
-    s_spot[TS_PAD] = {21 * u, h - 21 * u, 15 * u, 15 * u};
+    /* above the game's display in that corner, as far as the menu's button lets it */
+    float pad_y = std::min(h - 21 * u, std::max(h * (1 - HOST_HUD_LEFT) - 15 * u, 14.5f * mm + 15 * u));
+    s_spot[TS_PAD] = {21 * u, pad_y, 15 * u, 15 * u};
     s_spot[TS_A] = {w - 40.5f * u, h - 11.5f * u, 6.5f * u, 6.5f * u};
     s_spot[TS_B] = {w - 26 * u, h - 16.5f * u, 6.5f * u, 6.5f * u};
     s_spot[TS_C] = {w - 11.5f * u, h - 22 * u, 6.5f * u, 6.5f * u};

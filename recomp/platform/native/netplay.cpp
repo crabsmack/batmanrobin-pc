@@ -22,6 +22,7 @@
  * match (rnet_rb_driver_request_quiesce) and exits 0.
  */
 #include <chrono>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,8 +64,9 @@ extern "C" {
    4:3 in the Freeze arena and the Hatter road: a v1.3 seat sealed to 16:9-gameplay plays those arenas
    differently) and R42's defaults (v1.4). 4: the game-over snow's side flakes placed for the wide edge in
    the gameplay mode (v1.5, playtest 2026-12-16). 5: recomp-net with upstream's 66 commits merged (v1.6: its
-   wire and rollback exchange changed; the seal's identity is this version only). */
-#define NP_VERSION "batmanrobin-native-netplay-5"
+   wire and rollback exchange changed; the seal's identity is this version only). 6: views from 16:10 to
+   20:9, the sealed `gameplay` their px per side. */
+#define NP_VERSION "batmanrobin-native-netplay-6"
 
 /* The input delay D is 5 ticks (83 ms), the rollback driver's own floor (X-Men 2's measured choice):
    the scheduler's auto-delay is off unless RBE_RB_AUTO_DELAY says otherwise, so a link slower than the
@@ -178,6 +180,25 @@ static bool seal_adopt(const std::string &t)
     if (!options_adopt_game(t.substr(a + 1, b - a - 1))) return false;
     main_set_pad_types(p1, p2);
     return true;
+}
+
+/* a joiner is told what it plays with that the host chose (the user, 2026-12-23: a host's wide view on a screen of
+   another shape has black bars, and it should be clear why). The box starts its time at the first picture, which
+   is 4:3: a line fits its 38 letters, so the view, the stage and the rest have one each */
+static void shared_notice(void)
+{
+    std::string l[3];
+    for (std::string s : options_shared(true)) {
+        for (char &c : s) c = (char)toupper((unsigned char)c);
+        std::string &to = l[s.find(" WIDE ") != std::string::npos ? 0 : !s.compare(0, 6, "START ") ? 1 : 2];
+        to += (to.empty() ? "" : ", ") + s;
+    }
+    const char *lines[4] = { "THE HOST'S SETTINGS, FOR BOTH PLAYERS:" };
+    int n = 1;
+    for (const std::string &s : l) if (!s.empty()) lines[n++] = s.c_str();
+    if (n == 1) return;   /* the cartridge's game: each seat's own view */
+    for (int i = 1; i < n; i++) fprintf(stderr, "[netplay] the host's settings, shown: %s\n", lines[i]);
+    host_notice(lines, n, 8000);
 }
 
 static int modset_check(const char *want, char *reason, uint32_t cap)
@@ -575,10 +596,11 @@ void netplay_run(uint64_t frames)
     s_local_slot = N.seat;
     s_slot_count = N.seats;
     s_input_delay = N.delay;
-    if (N.seat == 0) options_online(g_opt.widescreen_gameplay);   /* the host's own, sealed as they are */
+    if (N.seat == 0) options_online(g_opt.widescreen_gameplay ? g_opt.ws_margin : 0);   /* the host's own, sealed as they are */
     s_seal = seal_text();
     seal_exchange();
     fprintf(stderr, "[netplay] seat %d of %d (%s), sealed: %s\n", N.seat, N.seats, N.transport.c_str(), s_seal.c_str());
+    if (s_played && N.seat) shared_notice();
 
     if (!getenv("RBE_RB_AUTO_DELAY")) {
         static char off[] = "RBE_RB_AUTO_DELAY=0";

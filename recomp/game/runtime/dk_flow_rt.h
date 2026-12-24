@@ -59,6 +59,8 @@ extern int g_left;
 void call(uint32_t code);
 /* The slot's RTS: pop the return address (a token a call waits for, or code to run on at). */
 void rts(void);
+/* An interrupt handler is running (an RTE ends it). */
+int in_interrupt(void);
 
 /* What the platform gives the runtime: work RAM for the stack (big-endian 68000 words and longs
    at their 68000 addresses; ROM reads for the exception vectors), where game functions are
@@ -72,6 +74,7 @@ struct Host {
     void     (*entry)(uint32_t addr);
     void     (*irq_wait)(void);
     int      (*ram_code)(uint32_t addr);
+    int      (*interp)(uint32_t addr);   /* a ROM hack (platform/native/hackmod.cpp): it ran the code at addr; null: none */
 };
 void install(const Host &h);
 

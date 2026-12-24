@@ -42,3 +42,6 @@ Parts of the port's platform layer (the options, the widescreen and high-frame-r
 launcher, the controls and the ROM finder)
 were adapted from the [X-Men 2: Clone Wars PC port](https://github.com/crabsmack/xmen2-pc) by the
 same author, MIT.
+
+The views wider than 16:9 (the margins past the level's planes, sprites and enemies placed for them) are
+based on victoria4dx's [ultrawide support](https://github.com/crabsmack/batmanrobin-pc/pull/1).

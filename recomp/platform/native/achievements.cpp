@@ -1,6 +1,4 @@
-/* achievements.cpp - RetroAchievements in casual mode (docs/NOTES.md "Achievements"; the game's names:
- * achievements_game.h). From the X-Men 2 port's platform/native/achievements.cpp (the same kit), with
- * the game's names moved to achievements_game.h.
+/* achievements.cpp - RetroAchievements in casual mode. The game's names: achievements_game.h.
  *
  * The client is rcheevos's rc_client (vendored, platform/native/external/rcheevos), on the game's
  * existing set for the Mega Drive cartridge, unchanged. RetroAchievements welcomes recomp and decomp
@@ -32,20 +30,20 @@
  * rollback driver's confirmed watermark: every seat's digest agreed through it), its frames go through
  * rc_client in order, from the kept images, and are dropped. rc_client itself is never rolled back.
  * What the session never confirms (past its last confirmed tick at exit) is never read. Offline
- * nothing of this runs. Tests (BR_RA_FAKE only): BR_RA_NET_LIVE=1, the old rule (each frame as
- * it is shown, guesses included: the control); BR_RA_NET_PLANT=1, the pads each frame's tick ran
+ * nothing of this runs. Tests (<PREFIX>RA_FAKE only): <PREFIX>RA_NET_LIVE=1, the old rule (each frame as
+ * it is shown, guesses included: the control); <PREFIX>RA_NET_PLANT=1, the pads each frame's tick ran
  * with readable at RetroAchievements' $10000 (cartridge RAM, which the cartridge doesn't have), 2 bytes
- * a seat, big-endian: a condition only a mispredicted pad can make true. BR_RA_NET_HASH_UPTO=F: the
+ * a seat, big-endian: a condition only a mispredicted pad can make true. <PREFIX>RA_NET_HASH_UPTO=F: the
  * summary's hash covers the frames read up to runner frame F (so two seats can be compared).
  *
  * Signing in: the launcher's Achievements tab, with the password once; the settings file's
  * [achievements] keeps the name and the token RetroAchievements gives back (never the password).
  *
- * Testing: BR_RA_FAKE=DIR answers every request from DIR/<r>.json (r = the request's `r=`), logs them
+ * Testing: <PREFIX>RA_FAKE=DIR answers every request from DIR/<r>.json (r = the request's `r=`), logs them
  * to DIR/requests.log (secrets masked), and lets a headless run sign in (tools/achievecheck.py).
- * Unlocks are logged as `[achievements] unlocked <id> "<title>" at frame F`. BR_RA_USER / BR_RA_TOKEN
- * sign in a run that has no settings file (netplay's seats); BR_RA_SKIP_RESTORE=1 is the save/rewind
- * negative control; BR_RA_HOST points rc_client at another server.
+ * Unlocks are logged as `[achievements] unlocked <id> "<title>" at frame F`. <PREFIX>RA_USER / <PREFIX>RA_TOKEN
+ * sign in a run that has no settings file (netplay's seats); <PREFIX>RA_SKIP_RESTORE=1 is the save/rewind
+ * negative control; <PREFIX>RA_HOST points rc_client at another server.
  */
 #include "achievements.h"
 
@@ -77,7 +75,6 @@
 #include "android_host.h"
 #endif
 #include "http.h"
-#include "options.h"
 
 extern "C" {
 #include "rc_client.h"
@@ -105,11 +102,11 @@ uint64_t s_frame;
 uint8_t s_ram[0x10000];
 bool s_ram_valid;
 const uint8_t *s_ext;          /* online: a confirmed frame's kept RAM image the reads come from (nullptr: this frame's) */
-const uint8_t *s_plant_rows;   /* BR_RA_NET_PLANT: the pads region at $10000 (nullptr: not readable) */
+const uint8_t *s_plant_rows;   /* <PREFIX>RA_NET_PLANT: the pads region at $10000 (nullptr: not readable) */
 constexpr uint32_t kPlantAddr = 0x10000u, kPlantSize = 8;
 
-/* the notices on screen: a played run's, or a replay's drawn into its capture (BR_CAPTURE_NOTICES=1,
-   host_sdl.cpp host_notice_into: release-video footage of a real unlock against the test server) */
+/* the notices on screen: a played run's, or a replay's drawn into its capture (<PREFIX>CAPTURE_NOTICES=1,
+   host_sdl.cpp host_notice_into: e.g. release-video footage of a real unlock against the test server) */
 bool notices_on(void)
 {
     static const int capture = [] {
@@ -166,7 +163,7 @@ uint32_t RC_CCONV read_memory(uint32_t address, uint8_t *buffer, uint32_t n, rc_
     }
     const uint8_t *ram = s_ext ? s_ext : s_ram;
     c_reads++;
-    /* BR_RA_LAYOUT_PLANT=1 (achievecheck.py's plant): the 68000's own byte order, the layout the sets were
+    /* <PREFIX>RA_LAYOUT_PLANT=1 (achievecheck.py's plant): the 68000's own byte order, the layout the sets were
        NOT made on, so the check's byte-order control is seen to catch it */
     static const uint32_t swap = [] {
         const char *p = getenv(ACH_ENV("RA_LAYOUT_PLANT"));
@@ -295,7 +292,7 @@ void RC_CCONV log_message(const char *message, const rc_client_t *)
    achievement images when you get achievements, like how RetroArch does it"): fetched once, when the set
    loads, into achievements/<badge>.png beside the program, one request a second on a thread of its own (a
    later session reads the cache); shown with the unlock at 32x32 game pixels, the height of the notice's
-   three lines. The test server (BR_RA_FAKE) serves DIR/badges/<badge>.png and never the network. */
+   three lines. The test server (<PREFIX>RA_FAKE) serves DIR/badges/<badge>.png and never the network. */
 std::string badge_dir(void) { return options_exe_dir() + "/achievements"; }
 std::string badge_path(const std::string &name) { return badge_dir() + "/" + name + ".png"; }
 
@@ -331,7 +328,8 @@ void fetch_badges(std::vector<std::pair<std::string, std::string>> want, bool fa
             if (ok) std::filesystem::rename(std::filesystem::u8path(tmp), std::filesystem::u8path(dest), ec);
             if (ok && !ec) c_badges_fetched++;
             else c_badges_failed++;
-        }
+        } else
+            c_badges_failed++;
     }
     fprintf(stderr, ACH_LOG_TAG " badges: %d fetched, %d already cached, %d not found\n", c_badges_fetched.load(),
             c_badges_cached.load(), c_badges_failed.load());
@@ -377,8 +375,8 @@ std::vector<uint32_t> badge_pixels(const char *name)
         for (int x = 0; x < S; x++) {
             int x0 = x * w / S, x1 = std::max(x0 + 1, (x + 1) * w / S), y0 = y * h / S, y1 = std::max(y0 + 1, (y + 1) * h / S);
             uint64_t r = 0, g = 0, b = 0, a = 0, n = 0;
-            for (int yy = y0; yy < y1; yy++)
-                for (int xx = x0; xx < x1; xx++) {
+            for (int yy = y0; yy < y1 && yy < h; yy++)
+                for (int xx = x0; xx < x1 && xx < w; xx++) {
                     const unsigned char *p = px + ((size_t)yy * w + xx) * 4;
                     r += (uint64_t)p[0] * p[3];
                     g += (uint64_t)p[1] * p[3];
@@ -386,7 +384,7 @@ std::vector<uint32_t> badge_pixels(const char *name)
                     a += p[3];
                     n++;
                 }
-            uint32_t A = (uint32_t)(a / n);
+            uint32_t A = n ? (uint32_t)(a / n) : 0;
             out[(size_t)y * S + x] = a ? A << 24 | (uint32_t)(r / a) << 16 | (uint32_t)(g / a) << 8 | (uint32_t)(b / a) : 0;
         }
     stbi_image_free(px);
@@ -403,7 +401,7 @@ void RC_CCONV on_event(const rc_client_event_t *e, rc_client_t *client)
         /* RetroAchievements' warning entries (101000001 up: "Warning: Unknown Emulator - Hardcore unlocks
            cannot be earned using this emulator", condition 1=1.300.) are no achievement: rc_client never
            sends them, but raises the event; announced, every signed-in player saw "ACHIEVEMENT UNLOCKED (0)"
-           5 s into each session (found 2026-12-13 against game 168's real set). Casual mode is the port's
+           5 s into each session (found 2026-12-13 against a real set). Casual mode is the port's
            anyway: logged only. */
         if (e->achievement->id >= 101000001u) {
             fprintf(stderr, ACH_LOG_TAG " set warning %u \"%s\" (not announced)\n", (unsigned)e->achievement->id,

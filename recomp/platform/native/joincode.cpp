@@ -1,5 +1,4 @@
-/* joincode.cpp - join codes: see joincode.h (the kit's shared online code, dkit/templates/native/online/; this
-   game's names in online_game.h) */
+/* joincode.cpp - join codes: see joincode.h (this game's names: online_game.h) */
 #include "joincode.h"
 #include "online_game.h"
 

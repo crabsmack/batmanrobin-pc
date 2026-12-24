@@ -16,6 +16,7 @@
 #include "dk_mem.h"
 #include "runtime/dk_flow_rt.h"
 #include "native_machine.h"
+#include "hackmod.h"
 
 extern "C" int dk_ram_code(uint32_t addr);   /* game/runtime/hint_raster.cpp */
 
@@ -37,7 +38,8 @@ extern "C" void dk_native_start(uint32_t entry_pc)
     g_regs.a[7] = (uint32_t)v[0] << 24 | (uint32_t)v[1] << 16 | (uint32_t)v[2] << 8 | v[3];
     g_regs.sr = 0x2704u;           /* supervisor, mask 7, Z: as the reference reports after reset */
     g_regs.usp = 0;
-    dk::flow::Host h = { mem_read16, mem_read32, mem_write16, mem_write32, entry, irq_wait, dk_ram_code };
+    dk::flow::Host h = { mem_read16, mem_read32, mem_write16, mem_write32, entry, irq_wait, dk_ram_code,
+                          hack_active() ? hack_interp : nullptr };
     dk::flow::install(h);
     dk::flow::reset(entry_pc);
 }

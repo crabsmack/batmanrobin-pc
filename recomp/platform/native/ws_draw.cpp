@@ -63,8 +63,8 @@ static const bool s_off = getenv("BR_WS_DRAW_OFF") && *getenv("BR_WS_DRAW_OFF") 
 static const bool s_plant = getenv("BR_WS_DRAW_PLANT") && *getenv("BR_WS_DRAW_PLANT") == '1';
 
 extern "C" int ws_draw_on(void) { return g_opt.widescreen != 0 && !s_off; }
-/* the 400-px view is 40 px per side, and the render camera moves it up to 40 more one way */
-extern "C" int ws_draw_reach(void) { return 2 * WS_MARGIN; }
+/* the view is a margin per side (16:9: 40 px), and the render camera moves it up to another one way */
+extern "C" int ws_draw_reach(void) { return 2 * g_opt.ws_margin; }
 
 /* Spr_ResetList: the display list and the SAT buffer start again (g_SATPtr = g_SATBuffer) */
 extern "C" void ws_draw_list_reset(void)
