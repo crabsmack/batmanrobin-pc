@@ -54,6 +54,7 @@ void ws_bars_paint(const WsBars *b, uint32_t *fb, int stride, int w, int h);
 void ws_frame_setup(void);
 void ws_line(int line);
 void ws_frame_check(void);
+void ws_checks(int on);        /* its measurements: on in test runs, off in a played one (BR_WS_CHECKS decides) */
 void ws_power_on(void);
 
 /* The drawn frame's window (ws_frame_setup .. ws_frame_check): the game's own VRAM writes inside it

@@ -3121,6 +3121,8 @@ working".
 - **Online, the host's -gameplay view is every player's** (sealed: it changes the game). On a screen of another shape it
   has black bars. The launcher's host page lists what both players get (`options_shared`), and a joiner's game shows it for
   8 s (`shared_notice`, netplay.cpp); nothing is said when it is all the cartridge's.
+- **The view's measurements (E3) are off in a played run** (`ws_checks`; `BR_WS_CHECKS=0/1` decides for any run): past 16:9 they took
+  up to 31 ms of a frame. Pictures and game state are the same with and without (16 sections in 5 modes).
 - **What the game decides** moves only in -gameplay and only past 16:9 (dk_ws.h `WS_FAR_L/R`, 0 up to 16:9):
   - `ws_off_lo/hi`: a script's own off-screen bounds (Op2_BranchOffScrX/Box past 16:9's edge, Op2_KillOffScrX/Box
     always). Without it the toys ($13B9E and the like, box (-50, 450)) were deleted the frame they were placed: the
@@ -4275,7 +4277,7 @@ What was tried, so the next session doesn't repeat it.
 - **achievecheck's "online: both seats read the same 5400 confirmed frames" fails (deck-phone-aspects, 2026-12-23).**
   The two seats' hashes of the confirmed RAM images (all 64 KB) differ in 4 of 5 sessions on this build and
   in 3 of 3 on the released v1.8's exe, so it isn't the wide views' change. In all of them: exit 0, 0 desyncs (the digest agrees),
-  5,400 frames each, and in the one full achievecheck run the same unlocks on the same ticks. It passed when it was
+  5,400 frames each, and in the one full achievecheck run the same unlocks on the same ticks. It passed again on 2026-12-24 (v1.9's code), as when it was
   written (c58c99a). The machine was busy this time. Not known: which bytes differ. Next: write both seats' kept images at the first
   differing frame (achievements.cpp, where `gn.hash` is mixed) and compare; if they are bytes the digest leaves out,
   hash what the digest covers.

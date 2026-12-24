@@ -3253,6 +3253,17 @@ extern "C" void ws_line(int line)
     memcpy(s_line_vval[line], s_eng_vcol, sizeof s_line_vval[line]);
 }
 
+/* The measurements below are for test runs: they take up to 30 ms of a frame past 16:9 (v1.9's first timing: a stutter
+   every 8th frame), and a player gains nothing from them. A played run turns them off (runner.cpp play()).
+   BR_WS_CHECKS=0 / 1 decides for any run. */
+static bool s_checks = true;
+
+extern "C" void ws_checks(int on)
+{
+    const char *e = getenv("BR_WS_CHECKS");
+    s_checks = e && *e ? *e != '0' : on != 0;
+}
+
 /* After it: the bars, the measurements on gameplay frames, then VRAM as the game left it. */
 extern "C" void ws_frame_check(void)
 {
@@ -3261,7 +3272,7 @@ extern "C" void ws_frame_check(void)
     if (g_opt.widescreen) {
         int stride, w, h;
         uint32_t *fb = (uint32_t *)nm_framebuffer(&stride, &w, &h);
-        bool checked = g_ws_view.gameplay && g_ws_view.margin;
+        bool checked = s_checks && g_ws_view.gameplay && g_ws_view.margin;
         if (checked) hud_bars_before(g_ws_view.margin, fb, stride, w, h);
         ws_bars_paint(&g_ws_bars, fb, stride, w, h);   /* the bars: black past the map's ends (R16), the HUD over them */
         bool hud_hidden = checked && hud_bars_after(fb, stride, w);
@@ -3275,7 +3286,7 @@ extern "C" void ws_frame_check(void)
                     g_enh.ws.barred_frames++;   /* no margin pixel outside the bars: the checks below see none */
                 /* the checks cost what the drawing does: past 16:9 every 8th frame (BR_WS_CHECK_EVERY=n: every n'th) */
                 static const int every = getenv("BR_WS_CHECK_EVERY") ? std::max(1, atoi(getenv("BR_WS_CHECK_EVERY"))) : 8;
-                const bool look = m <= WS_MARGIN_16_9 || s_frame % (uint64_t)every == 0;
+                const bool look = s_checks && (m <= WS_MARGIN_16_9 || s_frame % (uint64_t)every == 0);
                 s_planes_streamed = l.valid;
                 if (look) {
                 check_plane(s_planes, l, 0, m, g_ws_view.shift, g_ws_view.bar_l, g_ws_view.bar_r);
@@ -3286,9 +3297,9 @@ extern "C" void ws_frame_check(void)
                 }
                 if ((g_ws_view.bar_l || g_ws_view.bar_r) && s_rx_r - s_rx_l >= 320 + 2 * m) g_enh.ws.bars_unneeded++;
             }
-            check_sprites(m, hud_hidden);
+            if (s_checks) check_sprites(m, hud_hidden);
         }
-        check_host(g_ws_view.margin, g_ws_view.margin ? g_ws_view.shift : 0, g_ws_view.gameplay);
+        if (s_checks) check_host(g_ws_view.margin, g_ws_view.margin ? g_ws_view.shift : 0, g_ws_view.gameplay);
         shot();
     }
     g_ws_window = 0;

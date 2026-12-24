@@ -82,6 +82,7 @@ extern "C" {
 #include "options.h"
 #include "enhance.h"
 #include "present.h"
+#include "widescreen.h"
 #include "crash_report.h"
 #include "capture.h"
 #include "crc32_fast.h"
@@ -1040,6 +1041,7 @@ int main(int argc, char **argv)
     nm_set_pad_types(s_types[0], s_types[1]);
     capture_init();   /* BR_CAPTURE: the pictures to a video (capture.cpp) */
     if (!benchmark) return play();
+    ws_checks(1);
 
     if (s_session) nm_set_play(1);   /* phase 7: each extra V-int of an interval is a host frame (a tick) */
     if (netplay_enabled()) {         /* a harness seat: headless, its pads from its script's column */
@@ -1327,6 +1329,7 @@ static int play(void)
     if (!host_open(DK_TITLE)) return 1;
     nm_set_play(1);
     nm_set_render(1);
+    ws_checks(0);
     hf_init();
     s_played_run = 1;
     if (netplay_enabled()) {   /* online (phase 7 R4): no quick saves, rewind or level skip; the session runs */
